@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Lyon interactive GIS map</title>
+<style>
+*{box-sizing:border-box} body{margin:0;font:14px system-ui;color:#10233b}
+#view{position:relative;border:1px solid #d5e0ea;border-radius:14px;overflow:hidden;background:#f0f5fa}
+canvas{display:block;width:100%;height:540px;cursor:grab;touch-action:none}
+canvas:active{cursor:grabbing}.tools{position:absolute;top:12px;left:12px;display:flex;gap:5px}
+button,#detail,.legend{background:white;color:#10233b;border:1px solid #d5e0ea;border-radius:8px;padding:7px 10px}
+button{cursor:pointer;font:inherit} button:hover{background:#e5edf6}
+#detail{position:absolute;bottom:12px;left:12px;max-width:75%;pointer-events:none}
+.legend{position:absolute;right:12px;top:12px;max-width:45%;display:grid;gap:5px}
+.legend span{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+</style>
+<div id="view">
+  <canvas id="map" tabindex="0" aria-label="Interactive Lyon map. Drag to pan, scroll to zoom, click a feature for details."></canvas>
+  <div class="tools"><button id="plus" aria-label="Zoom in">+</button><button id="minus" aria-label="Zoom out">−</button><button id="reset">Fit IRIS</button></div>
+  <div class="legend" id="legend"></div>
+  <div id="detail">Click an IRIS polygon or stop for details</div>
+</div>
+<script>
+const canvas = document.querySelector("canvas");
+const ctx = canvas.getContext("2d");
+const detail = document.querySelector("#detail");
+const legend = document.querySelector("#legend");
+let data, scale, cx, cy, width, height, drag, moved, picked;
+const xFactor = Math.cos(45.75 * Math.PI / 180);
+const coverageColors = ["#f4ded0","#e8b592","#c5d9ee","#92b8de","#568dc6"];
+const priorityColors = ["#d9eee8","#aecfc4","#f3d6a4","#e3a17c","#bc563e"];
+const colors = () => data.metric === "priority_score" ? priorityColors : coverageColors;
+const send = (type, params={}) => parent.postMessage({isStreamlitMessage:true,type,...params},"*");
+function screen([x,y]) {return [width/2+(x-cx)*scale*xFactor,height/2-(y-cy)*scale]}
+function fit(){
+  const [west,south,east,north] = data.bounds;
+  cx=(west+east)/2; cy=(south+north)/2;
+  scale=Math.min((width-56)/((east-west)*xFactor),(height-56)/(north-south));
+  draw();
+}
+function path(geometry){
+  const {type,coordinates} = geometry;
+  const trace = new Path2D();
+  const line = (points, close) => {
+    points.forEach((point,i)=>trace[i ? "lineTo":"moveTo"](...screen(point)));
+    if(close) trace.closePath();
+  };
+  if(type === "Polygon") coordinates.forEach(ring=>line(ring,true));
+  if(type === "MultiPolygon") coordinates.forEach(poly=>poly.forEach(ring=>line(ring,true)));
+  if(type === "LineString") line(coordinates,false);
+  if(type === "MultiLineString") coordinates.forEach(part=>line(part,false));
+  if(type === "Point"){const [x,y]=screen(coordinates);trace.arc(x,y,3.4,0,Math.PI*2)}
+  return trace;
+}
+function fill(feature, layer){
+  if(layer.id !== "iris") return layer.color;
+  if(data.highlight.includes(feature.properties.iris_code)) return "#95cfbe";
+  const value=feature.properties[data.metric];
+  return Number.isFinite(value) ? colors()[Math.max(0,Math.min(4,Math.floor(value/20)))] : "#dbe5ed";
+}
+function draw(){
+  if(!data || !scale) return;
+  ctx.clearRect(0,0,width,height);
+  for(const layer of data.layers){
+    for(const feature of layer.features){
+      const geometry=feature.geometry;
+      if(!geometry) continue;
+      const trace=path(geometry);
+      if(geometry.type.includes("Line")) {
+        ctx.strokeStyle=layer.color;ctx.lineWidth=layer.width;ctx.stroke(trace);
+      } else {
+        ctx.globalAlpha=layer.opacity;
+        ctx.fillStyle=fill(feature,layer);ctx.fill(trace,"evenodd");
+        ctx.globalAlpha=1;
+        if(layer.id === "iris"){
+          ctx.strokeStyle=picked === feature.properties.iris_code ? "#04585a" : "#7393ac";
+          ctx.lineWidth=picked === feature.properties.iris_code ? 2.5 : 0.7;
+          ctx.stroke(trace);
+        }
+      }
+    }
+  }
+  const pixels=70, km=pixels/(scale*xFactor)/360*40075*xFactor;
+  ctx.fillStyle="#10233b";ctx.fillRect(width-94,height-21,pixels,2);
+  ctx.font="12px system-ui";ctx.fillText(km < 1 ? Math.round(km*1000)+" m" : km.toFixed(1)+" km",width-94,height-27);
+}
+function resize(){
+  width=canvas.clientWidth;height=canvas.clientHeight;
+  canvas.width=width;canvas.height=height;
+  if(data && !scale) fit(); else draw();
+}
+function zoom(factor,x=width/2,y=height/2){
+  if(!data) return;
+  const next=Math.max(90,Math.min(280000,scale*factor));
+  cx+=(x-width/2)*(1/scale-1/next)/xFactor;
+  cy-=(y-height/2)*(1/scale-1/next);
+  scale=next;draw();
+}
+document.querySelector("#plus").onclick=()=>zoom(1.4);
+document.querySelector("#minus").onclick=()=>zoom(1/1.4);
+document.querySelector("#reset").onclick=()=>{if(data)fit()};
+canvas.addEventListener("wheel",e=>{e.preventDefault();zoom(e.deltaY<0?1.18:1/1.18,e.offsetX,e.offsetY)},{passive:false});
+canvas.addEventListener("keydown",e=>{
+  if(["+","="].includes(e.key)) zoom(1.4);
+  if(e.key==="-") zoom(1/1.4);
+});
+canvas.addEventListener("pointerdown",e=>{
+  if(!data)return;drag=[e.offsetX,e.offsetY];moved=false;canvas.setPointerCapture(e.pointerId)
+});
+canvas.addEventListener("pointermove",e=>{
+  if(!drag)return;
+  const dx=e.offsetX-drag[0], dy=e.offsetY-drag[1];
+  if(dx || dy) moved=true;
+  cx-=dx/(scale*xFactor);cy+=dy/scale;drag=[e.offsetX,e.offsetY];draw()
+});
+canvas.addEventListener("pointercancel",()=>{drag=null});
+canvas.addEventListener("pointerup",e=>{
+  if(!drag)return;drag=null;if(moved)return;
+  for(const layer of [...data.layers].reverse()){
+    if(!["iris","stops","stations","unmatched"].includes(layer.id))continue;
+    for(const feature of layer.features){
+      if(!ctx.isPointInPath(path(feature.geometry),e.offsetX,e.offsetY,"evenodd"))continue;
+      const p=feature.properties;
+      if(layer.id==="iris"){
+        picked=p.iris_code;
+        detail.textContent=p.iris_name+" · "+p.commune+" · "+(
+          data.metric === "priority_score" ? p.priority_score.toFixed(1)+" / 100" :
+          data.metric === "coverage_300m_pct" ? p.coverage_300m_pct.toFixed(1)+"% within 300 m" :
+          p.coverage_500m_pct.toFixed(1)+"% within 500 m");
+        draw();
+        send("streamlit:setComponentValue",{value:p.iris_code,dataType:"json"});
+      }else{
+        detail.textContent=[p.nom,p.commune,p.pmr_status_normalized && "PMR "+p.pmr_status_normalized,
+          p.desserte && "Services "+p.desserte].filter(Boolean).join(" · ");
+      }
+      return;
+    }
+  }
+});
+window.addEventListener("message",e=>{
+  if(e.source!==parent || e.data.type!=="streamlit:render")return;
+  data=e.data.args;
+  if(data.language === "fr"){
+    document.querySelector("#reset").textContent="Recentrer";
+    if(!picked) detail.textContent="Cliquez sur un IRIS pour voir son indice";
+  }
+  legend.replaceChildren();
+  for(const layer of data.layers){
+    const label=document.createElement("div"), swatch=document.createElement("span");
+    swatch.style.backgroundColor=layer.color;label.append(swatch,document.createTextNode(layer.label));legend.append(label)
+  }
+  if(data.metric){
+    const label=document.createElement("div");
+    label.textContent=data.metric === "priority_score" ? "Indice exploratoire (0–100)" : "IRIS coverage 0–100%";
+    const ramp=document.createElement("div");
+    for(const color of colors()){const swatch=document.createElement("span");swatch.style.backgroundColor=color;ramp.append(swatch)}
+    legend.append(label,ramp)
+  }
+  resize()
+});
+new ResizeObserver(resize).observe(canvas);
+send("streamlit:componentReady",{apiVersion:1});
+send("streamlit:setFrameHeight",{height:544});
+</script>
+</html>

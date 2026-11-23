@@ -1,0 +1,37 @@
+{
+  "total_stops": 9769,
+  "assigned": 5141,
+  "ambiguous": 0,
+  "unmatched": 4628,
+  "geographic_vs_projected_changed": 0,
+  "phase1_assignment_changes": 0,
+  "boundary_only_matches": 0,
+  "alternate_matched": 5140,
+  "unmatched_within_1m": 0,
+  "unmatched_within_300m": 92,
+  "unmatched_within_500m": 140,
+  "unmatched_distance_m": {
+    "min": 1.019,
+    "median": 11404.295,
+    "max": 53924.809
+  },
+  "unmatched_reasons": {
+    "commune_code_absent_from_iris": 478,
+    "inside_alternate_iris": 1,
+    "represented_commune_outside_both": 9,
+    "missing_commune_code": 4140
+  },
+  "warnings": [
+    "4,628 stops are outside the primary IRIS footprint and remain available for coverage.",
+    "PMR unknown is a separate status. Positive share uses stops with a known PMR value.",
+    "Low geographic coverage flags areas for further investigation."
+  ],
+  "iris_count": 512,
+  "findings": [
+    "Every one of the **4,628** unmatched stops is outside the union of the 512 primary IRIS polygons. All points and both boundary layers passed validity checks.",
+    "Lambert-93 point-in-polygon testing changed **0** Phase 1 assignments. Geographic vs. projected membership differences: **0**. Boundary-only matches: **0**.",
+    "The alternate IRIS layer contains **1** primary unmatched stop. **0** lie within 1 m of the primary footprint. These are useful sensitivity checks for boundary interpretation.",
+    "**478** are outside both layers and have a source commune code absent from the IRIS dataset. **9** have a represented code but lie outside both footprints. **4,140** have no source commune code.",
+    "**140** unmatched stops are within 500 m of the primary footprint and were included in the coverage calculation."
+  ]
+}

@@ -1,0 +1,7 @@
+numpy>=1.26,<3
+pandas>=2.0,<3
+pydantic>=2.7,<3
+Shapely>=2.0,<3
+plotly>=5.22,<7
+streamlit>=1.32,<2
+# Both deployment modes use these dependencies. Cloud planning uses the standard library.

@@ -1,0 +1,45 @@
+# Credentials and machine-local settings
+.env
+.env.*
+.envrc
+.streamlit/*
+!.streamlit/config.toml
+.aws/
+.ssh/
+*.pem
+*.key
+*.p12
+*.pfx
+secrets.toml
+credentials.json
+
+# Environments, caches and generated files
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+node_modules/
+build/
+dist/
+*.egg-info/
+.DS_Store
+
+# Local logs, workspace metadata and large archives
+*.log
+*.log.*
+.taskplane/
+.agents/
+.codex/
+decision_results/
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+*.dmg
+/processed-rerun*/
+/phase2-rerun*/

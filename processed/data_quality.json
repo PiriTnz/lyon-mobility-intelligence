@@ -1,0 +1,583 @@
+{
+  "stop_pmr_by_iris_assignment": {
+    "assigned": {
+      "yes": 3802,
+      "no": 1243,
+      "unknown": 96
+    },
+    "unmatched": {
+      "no": 1544,
+      "yes": 759,
+      "unknown": 2325
+    }
+  },
+  "source_archive": "Lyon_Mobility_Intelligence_JSON_Datasets.zip",
+  "archive_members": [
+    {
+      "member": "contours-iris-metropole-lyon.json",
+      "sha256": "7d2b42a72a72b94cc822ff37d177b711662a4723415accde00d3144678b5d7de",
+      "status": "attribute_export",
+      "related_layer": "iris",
+      "source_layer": "ter_territoire.teriris_latest",
+      "rows": 512,
+      "fields": [
+        "codeiris",
+        "commune",
+        "gid",
+        "insee",
+        "libelle",
+        "type",
+        "typelibelle"
+      ]
+    },
+    {
+      "member": "entrees-sorties-stations-metro-reseau-transports-commun-lyonnais.json",
+      "sha256": "1f61fb10d622c38e04cb105dfae50c7cd0e8f6808e9a40d8cc6c105d47504f8e",
+      "status": "attribute_export",
+      "related_layer": "stations",
+      "source_layer": "tcl_sytral.tclstation",
+      "rows": 169,
+      "fields": [
+        "desserte",
+        "gid",
+        "id",
+        "id_station",
+        "last_update",
+        "last_update_fme",
+        "lat",
+        "lon",
+        "nom"
+      ]
+    },
+    {
+      "member": "lignes-bus-reseau-transports-commun-lyonnais-v2.json",
+      "sha256": "0e77842979832b9320ec1dfe1d4a7d3532663dd1bf7273a0c7464dc6f5f47c76",
+      "status": "attribute_export",
+      "related_layer": "bus",
+      "source_layer": "tcl_sytral.tcllignebus_3",
+      "rows": 1749,
+      "fields": [
+        "code_ligne",
+        "code_trace",
+        "code_tri_ligne",
+        "code_type_ligne",
+        "couleur",
+        "couleur_hex",
+        "date_debut",
+        "date_fin",
+        "destination",
+        "famille_transport",
+        "gid",
+        "last_update",
+        "last_update_fme",
+        "ligne",
+        "nom_destination",
+        "nom_origine",
+        "nom_trace",
+        "nom_type_ligne",
+        "nom_version",
+        "origine",
+        "pmr",
+        "sens",
+        "type_trace"
+      ]
+    },
+    {
+      "member": "lignes-metro-funiculaire-reseau-transports-commun-lyonnais-v2.json",
+      "sha256": "b17680b198c313ed351f2805e002e155d49d5a89772b0f84111b713372652d0e",
+      "status": "attribute_export",
+      "related_layer": "metro_funicular",
+      "source_layer": "tcl_sytral.tcllignemf_3",
+      "rows": 12,
+      "fields": [
+        "code_ligne",
+        "code_trace",
+        "code_tri_ligne",
+        "code_type_ligne",
+        "couleur",
+        "couleur_hex",
+        "date_debut",
+        "date_fin",
+        "destination",
+        "famille_transport",
+        "gid",
+        "last_update",
+        "last_update_fme",
+        "ligne",
+        "nom_destination",
+        "nom_origine",
+        "nom_trace",
+        "nom_type_ligne",
+        "nom_version",
+        "origine",
+        "pmr",
+        "sens",
+        "type_trace"
+      ]
+    },
+    {
+      "member": "lignes-tramway-reseau-transports-commun-lyonnais-v2.json",
+      "sha256": "872783edd79e45d79c980745afb0299321bbfa65c91ad6a6ffca1e5553273643",
+      "status": "attribute_export",
+      "related_layer": "tram",
+      "source_layer": "tcl_sytral.tcllignetram_3",
+      "rows": 18,
+      "fields": [
+        "code_ligne",
+        "code_trace",
+        "code_tri_ligne",
+        "code_type_ligne",
+        "couleur",
+        "couleur_hex",
+        "date_debut",
+        "date_fin",
+        "destination",
+        "famille_transport",
+        "gid",
+        "last_update",
+        "last_update_fme",
+        "ligne",
+        "nom_destination",
+        "nom_origine",
+        "nom_trace",
+        "nom_type_ligne",
+        "nom_version",
+        "origine",
+        "pmr",
+        "sens",
+        "type_trace"
+      ]
+    },
+    {
+      "member": "metropole-de-lyon_plu_h_opposable.plupieton.json",
+      "sha256": "9580815022ab5732dd38486f9191add07d828cc783b7900d258032fbb1069678",
+      "layer": "pedestrian_planning",
+      "source_crs": "URN:OGC:DEF:CRS:EPSG::4171",
+      "status": "processed",
+      "content_sha256": "6845893e28eb33ecf9969d02494de54c87b28ca76384d27b369b683694b996ad",
+      "output": "pedestrian_planning.geojson"
+    },
+    {
+      "member": "metropole-de-lyon_ter_territoire.teriris_ge_latest.json",
+      "sha256": "8b3010d7b31b4ddb285d20fc521b853f24ecebc4ced1eb42a918dc34d5896124",
+      "layer": "iris_ge",
+      "source_crs": "URN:OGC:DEF:CRS:EPSG::4171",
+      "status": "processed",
+      "content_sha256": "8cc340dbca012f24038e5a7d4f24cedf592f9b8ab2f1b27680099359363200ec",
+      "output": "iris_ge.geojson"
+    },
+    {
+      "member": "metropole-de-lyon_ter_territoire.teriris_latest.json",
+      "sha256": "887b7f39e0777c9506235b143a75221cdab0cf534405f156795c431d58431a8a",
+      "layer": "iris",
+      "source_crs": "URN:OGC:DEF:CRS:EPSG::4171",
+      "status": "processed",
+      "content_sha256": "a9857c4f1b176c335af1b730915650c775e3c70a6c6c895119bbeb78ee93deca",
+      "output": "iris.geojson"
+    },
+    {
+      "member": "prescriptions-relatives-deplacements-debouche-pietonnier-plu-h-metropole-lyon.json",
+      "sha256": "b0b3cd387d9f57b8065b2942f9f91db0eb5e09f24981905592ce34ad17cf7ebb",
+      "status": "attribute_export",
+      "related_layer": "pedestrian_planning",
+      "source_layer": "plu_h_opposable.plupieton",
+      "rows": 348,
+      "fields": [
+        "angle_rotation_symbole",
+        "gid",
+        "last_update",
+        "last_update_fme",
+        "lat",
+        "lon",
+        "type"
+      ]
+    },
+    {
+      "member": "sytral_tcl_sytral.tclarret.json",
+      "sha256": "cc073c31c9f4fc074ed62c76979fc60c1feb1f1ac164c717f896f90c20eef15d",
+      "layer": "stops",
+      "source_crs": "URN:OGC:DEF:CRS:EPSG::4171",
+      "status": "processed",
+      "content_sha256": "18e5cc693fe509e0ea5e237f6a8a6188dc603f9e2629a58048feb70aa9437552",
+      "output": "stops.geojson"
+    },
+    {
+      "member": "sytral_tcl_sytral.tcllignebus_2_0_0.json",
+      "sha256": "9dabd8b1b444ff7d47add54a86bd24ded9996ef2eaeaac355b47ffca53764306",
+      "layer": "bus",
+      "source_crs": "URN:OGC:DEF:CRS:EPSG::4171",
+      "status": "processed",
+      "content_sha256": "7e406c591aa70c814556af37ee5ac6066820c4f7221c55c06142569bc0182f7c",
+      "output": "bus.geojson"
+    },
+    {
+      "member": "sytral_tcl_sytral.tcllignemf_2_0_0.json",
+      "sha256": "ab6b0097c53672134ddeec3c8c9bb4f27bb107d3878c7e27bf44d830557158db",
+      "layer": "metro_funicular",
+      "source_crs": "URN:OGC:DEF:CRS:EPSG::4171",
+      "status": "processed",
+      "content_sha256": "bb11680132957071868890f0fa8c61d112afd9c688cb7103f47a56d7f95391d0",
+      "output": "metro_funicular.geojson"
+    },
+    {
+      "member": "sytral_tcl_sytral.tcllignetram_2_0_0.json",
+      "sha256": "f27f8efcc8bf10808ed1967538c597032a61d42aac7fde4cfaa3d8b2b0b51f0d",
+      "layer": "tram",
+      "source_crs": "URN:OGC:DEF:CRS:EPSG::4171",
+      "status": "processed",
+      "content_sha256": "fecde8f62eb92404fbd4af861de672ced7d7f5b743f20a19db6d53451c01ce18",
+      "output": "tram.geojson"
+    },
+    {
+      "member": "sytral_tcl_sytral.tclstation.json",
+      "sha256": "80e8b95ca83a6ea9d8b43bc85f3d901a9e11024d5cd33fb55a5a1fb68602230f",
+      "layer": "stations",
+      "source_crs": "URN:OGC:DEF:CRS:EPSG::4171",
+      "status": "processed",
+      "content_sha256": "dd4fec2300109cbfc3e824195391609fecd006916f151ce21868da12b0b4291b",
+      "output": "stations.geojson"
+    },
+    {
+      "member": "metropole-de-lyon_ter_territoire.teriris_ge_latest-2.json",
+      "sha256": "fa3f2dfb18b8f4d36e5479493342d115b94c59bc6f034903380e7e58990e70cc",
+      "layer": "iris_ge",
+      "source_crs": "URN:OGC:DEF:CRS:EPSG::4171",
+      "status": "row_content_duplicate",
+      "duplicate_of": "metropole-de-lyon_ter_territoire.teriris_ge_latest.json"
+    },
+    {
+      "member": "metropole-de-lyon_ter_territoire.teriris_latest-2.json",
+      "sha256": "74cd666b98c93205be6b01faaad3be4198d500fd6c8f6792c84f6009571a97c8",
+      "layer": "iris",
+      "source_crs": "URN:OGC:DEF:CRS:EPSG::4171",
+      "status": "row_content_duplicate",
+      "duplicate_of": "metropole-de-lyon_ter_territoire.teriris_latest.json"
+    },
+    {
+      "member": "sytral_tcl_sytral.tcllignetram_2_0_0-2.json",
+      "sha256": "30ec1fdd8ce8dd05d9e909184da9e9e582371acf3a6d74c3067b70ad85ac44d2",
+      "layer": "tram",
+      "source_crs": "URN:OGC:DEF:CRS:EPSG::4171",
+      "status": "row_content_duplicate",
+      "duplicate_of": "sytral_tcl_sytral.tcllignetram_2_0_0.json"
+    },
+    {
+      "member": "sytral_tcl_sytral.tcllignetram_2_0_0-3.json",
+      "sha256": "f86ec25b502a21d59dcb4c04261a5224f53ff77530a48000e8ca0ef0b006c1c8",
+      "layer": "tram",
+      "source_crs": "URN:OGC:DEF:CRS:EPSG::4171",
+      "status": "row_content_duplicate",
+      "duplicate_of": "sytral_tcl_sytral.tcllignetram_2_0_0.json"
+    },
+    {
+      "member": "sytral_tcl_sytral.tclstation-2.json",
+      "sha256": "73fd27238a248c9e6ace46cd0246b8dcc4acd33e8c1d263daa9d36a04a0172ec",
+      "layer": "stations",
+      "source_crs": "URN:OGC:DEF:CRS:EPSG::4171",
+      "status": "row_content_duplicate",
+      "duplicate_of": "sytral_tcl_sytral.tclstation.json"
+    }
+  ],
+  "layers": {
+    "pedestrian_planning": {
+      "input_rows": 348,
+      "clean_rows": 348,
+      "exact_duplicate_rows": 0,
+      "property_fields": [
+        "angle_rotation_symbole",
+        "gid",
+        "last_update",
+        "last_update_fme",
+        "type"
+      ],
+      "rejected_rows": [],
+      "rejection_reasons": {},
+      "pmr_raw_values": {},
+      "identity_checks": {
+        "gid": {
+          "populated": 348,
+          "duplicate_values": 0
+        }
+      },
+      "pmr_status": {}
+    },
+    "iris_ge": {
+      "input_rows": 512,
+      "clean_rows": 512,
+      "exact_duplicate_rows": 0,
+      "property_fields": [
+        "codeiris",
+        "commune",
+        "gid",
+        "insee",
+        "libelle",
+        "type",
+        "typelibelle"
+      ],
+      "rejected_rows": [],
+      "rejection_reasons": {},
+      "pmr_raw_values": {},
+      "identity_checks": {
+        "gid": {
+          "populated": 512,
+          "duplicate_values": 0
+        },
+        "codeiris": {
+          "populated": 512,
+          "duplicate_values": 0
+        }
+      },
+      "pmr_status": {}
+    },
+    "iris": {
+      "input_rows": 512,
+      "clean_rows": 512,
+      "exact_duplicate_rows": 0,
+      "property_fields": [
+        "codeiris",
+        "commune",
+        "gid",
+        "insee",
+        "libelle",
+        "type",
+        "typelibelle"
+      ],
+      "rejected_rows": [],
+      "rejection_reasons": {},
+      "pmr_raw_values": {},
+      "identity_checks": {
+        "gid": {
+          "populated": 512,
+          "duplicate_values": 0
+        },
+        "codeiris": {
+          "populated": 512,
+          "duplicate_values": 0
+        }
+      },
+      "pmr_status": {}
+    },
+    "stops": {
+      "input_rows": 9769,
+      "clean_rows": 9769,
+      "exact_duplicate_rows": 0,
+      "property_fields": [
+        "adresse",
+        "ascenseur",
+        "commune",
+        "desserte",
+        "escalator",
+        "gid",
+        "id",
+        "insee",
+        "last_update",
+        "last_update_fme",
+        "localise_face_a_adresse",
+        "nom",
+        "pmr",
+        "zone"
+      ],
+      "rejected_rows": [],
+      "rejection_reasons": {},
+      "pmr_raw_values": {
+        "pmr=true": 4561,
+        "pmr=false": 2787,
+        "pmr=null": 2421
+      },
+      "identity_checks": {
+        "id": {
+          "populated": 9769,
+          "duplicate_values": 0
+        },
+        "gid": {
+          "populated": 9769,
+          "duplicate_values": 0
+        }
+      },
+      "pmr_status": {
+        "yes": 4561,
+        "no": 2787,
+        "unknown": 2421
+      }
+    },
+    "bus": {
+      "input_rows": 1749,
+      "clean_rows": 1749,
+      "exact_duplicate_rows": 0,
+      "property_fields": [
+        "code_ligne",
+        "code_trace",
+        "code_tri_ligne",
+        "code_type_ligne",
+        "couleur",
+        "couleur_hex",
+        "date_debut",
+        "date_fin",
+        "destination",
+        "famille_transport",
+        "gid",
+        "last_update",
+        "last_update_fme",
+        "ligne",
+        "nom_destination",
+        "nom_origine",
+        "nom_trace",
+        "nom_type_ligne",
+        "nom_version",
+        "origine",
+        "pmr",
+        "sens",
+        "type_trace"
+      ],
+      "rejected_rows": [],
+      "rejection_reasons": {},
+      "pmr_raw_values": {
+        "pmr=true": 958,
+        "pmr=false": 588,
+        "pmr=null": 203
+      },
+      "identity_checks": {
+        "gid": {
+          "populated": 1749,
+          "duplicate_values": 0
+        }
+      },
+      "pmr_status": {
+        "yes": 958,
+        "no": 588,
+        "unknown": 203
+      }
+    },
+    "metro_funicular": {
+      "input_rows": 12,
+      "clean_rows": 12,
+      "exact_duplicate_rows": 0,
+      "property_fields": [
+        "code_ligne",
+        "code_trace",
+        "code_tri_ligne",
+        "code_type_ligne",
+        "couleur",
+        "couleur_hex",
+        "date_debut",
+        "date_fin",
+        "destination",
+        "famille_transport",
+        "gid",
+        "last_update",
+        "last_update_fme",
+        "ligne",
+        "nom_destination",
+        "nom_origine",
+        "nom_trace",
+        "nom_type_ligne",
+        "nom_version",
+        "origine",
+        "pmr",
+        "sens",
+        "type_trace"
+      ],
+      "rejected_rows": [],
+      "rejection_reasons": {},
+      "pmr_raw_values": {
+        "pmr=true": 12
+      },
+      "identity_checks": {
+        "gid": {
+          "populated": 12,
+          "duplicate_values": 0
+        }
+      },
+      "pmr_status": {
+        "yes": 12
+      }
+    },
+    "tram": {
+      "input_rows": 18,
+      "clean_rows": 18,
+      "exact_duplicate_rows": 0,
+      "property_fields": [
+        "code_ligne",
+        "code_trace",
+        "code_tri_ligne",
+        "code_type_ligne",
+        "couleur",
+        "couleur_hex",
+        "date_debut",
+        "date_fin",
+        "destination",
+        "famille_transport",
+        "gid",
+        "last_update",
+        "last_update_fme",
+        "ligne",
+        "nom_destination",
+        "nom_origine",
+        "nom_trace",
+        "nom_type_ligne",
+        "nom_version",
+        "origine",
+        "pmr",
+        "sens",
+        "type_trace"
+      ],
+      "rejected_rows": [],
+      "rejection_reasons": {},
+      "pmr_raw_values": {
+        "pmr=true": 16,
+        "pmr=false": 2
+      },
+      "identity_checks": {
+        "gid": {
+          "populated": 18,
+          "duplicate_values": 0
+        }
+      },
+      "pmr_status": {
+        "yes": 16,
+        "no": 2
+      }
+    },
+    "stations": {
+      "input_rows": 169,
+      "clean_rows": 169,
+      "exact_duplicate_rows": 0,
+      "property_fields": [
+        "desserte",
+        "gid",
+        "id",
+        "id_station",
+        "last_update",
+        "last_update_fme",
+        "nom"
+      ],
+      "rejected_rows": [],
+      "rejection_reasons": {},
+      "pmr_raw_values": {},
+      "identity_checks": {
+        "id": {
+          "populated": 169,
+          "duplicate_values": 0
+        },
+        "gid": {
+          "populated": 169,
+          "duplicate_values": 0
+        }
+      },
+      "pmr_status": {
+        "unknown": 169
+      }
+    }
+  },
+  "conflicting_variants": {},
+  "iris_assignments": {
+    "stops": {
+      "assigned": 5141,
+      "unmatched": 4628
+    },
+    "stations": {
+      "assigned": 169
+    }
+  },
+  "layers_without_usable_output": []
+}
