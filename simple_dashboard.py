@@ -1,14 +1,14 @@
 """French default dashboard for decision support and evidence exploration."""
 import os
+from collections import deque
 from pathlib import Path
-from streamlit.errors import StreamlitAPIException
 
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 from streamlit.components.v1 import declare_component
 
-from assistant import FactStore, MODEL, answer, cloud_plan, ollama_plan
+from assistant import FactStore, GeminiBudget, MODEL, answer, follow_up, gemini_plan, identify, ollama_plan
 from decision import Weights, diagnose, rank_uncertainty
 from map_data import map_extent, map_layer
 
@@ -66,25 +66,61 @@ def details(store, code):
                            color_discrete_sequence=["#087d74"]), use_container_width=True)
 
 
+@st.cache_resource
+def gemini_budget():
+    return GeminiBudget()
+
+
 def assistant_planner(cloud):
     if cloud:
-        api_key = os.getenv("OPENAI_API_KEY", "").strip()
-        if not api_key:
-            try:
-                api_key = st.secrets.get("OPENAI_API_KEY", "").strip()
-            except (FileNotFoundError, StreamlitAPIException):
-                pass
-        if api_key:
-            model = os.getenv("TCL_OPENAI_MODEL", "gpt-4o-mini")
+        api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        if api_key and st.checkbox("Utiliser Gemini", value=True):
+            requests = st.session_state.setdefault("gemini_requests", deque())
+            budget = gemini_budget()
 
-            def plan(_question, options, facts, correction):
-                return cloud_plan(options, facts, correction, api_key, model)
+            def plan(_question, options, facts, _correction):
+                return gemini_plan(options, facts, api_key, requests, budget)
 
-            if st.checkbox("Utiliser le modèle cloud"):
-                return plan, "OpenAI"
-    elif os.getenv("TCL_ENABLE_OLLAMA") == "1" and st.checkbox(f"Utiliser Ollama · {MODEL}"):
+            return plan, "Gemini"
+    elif not cloud and os.getenv("TCL_ENABLE_OLLAMA") == "1" and st.checkbox(f"Utiliser Ollama · {MODEL}"):
         return ollama_plan, "Ollama"
     return None, "déterministe"
+
+
+def show_answer(result, fingerprint):
+    st.markdown(result.explanation)
+    st.caption(f"Mode : {result.backend}")
+    if result.fallback_reason:
+        st.warning(f"Repli déterministe. {result.fallback_reason}")
+    if result.facts:
+        with st.expander("Voir les preuves et les sources"):
+            evidence = [{"Réf.": i, "Fait": fact.label, "IRIS": fact.area,
+                         "Valeur": str(fact.value) if fact.value is not None else "",
+                         "Unité": fact.unit, "Source": fact.source, "Donnée manquante": fact.missing}
+                        for i, fact in enumerate(result.facts, 1)]
+            st.dataframe(evidence, use_container_width=True, hide_index=True)
+            st.code(f"SHA-256 des indicateurs : {fingerprint}", language=None)
+
+
+def cloud_conversation(store, selected, planner, planner_name, question, submitted):
+    history = st.session_state.setdefault("gis_conversation", deque(maxlen=6))
+    if st.button("Nouvelle conversation"):
+        history.clear()
+    if submitted:
+        context = history[-1][2] if history else None
+        previous = context if context is not None and (not selected or list(selected) == context.codes) else None
+        effective_question = follow_up(question, previous)
+        codes = selected or (previous.codes if previous else [])
+        intent, _ = identify(effective_question, codes, store)
+        with st.spinner("Vérification des données…"):
+            result = answer(effective_question, store, codes, planner=planner,
+                            planner_name=planner_name, max_attempts=1)
+        history.append((question, result, intent or previous, store.fingerprint))
+    for prompt, result, _, fingerprint in history:
+        with st.chat_message("user"):
+            st.text(prompt)
+        with st.chat_message("assistant"):
+            show_answer(result, fingerprint)
 
 
 def simple_view():
@@ -115,7 +151,9 @@ def simple_view():
         st.subheader("Carte des priorités d’examen")
         selected = labels[st.selectbox("Sélectionner un IRIS", list(labels))]
         clicked = priority_map(rows, [selected])
-        details(store, clicked if clicked in store.frame.index else selected)
+        active = clicked if clicked in store.frame.index else selected
+        st.session_state["assistant_map_iris"] = active
+        details(store, active)
 
     if page == "Comparer les quartiers":
         selected = st.multiselect("Choisir jusqu’à huit IRIS", list(labels), list(labels)[:2], max_selections=8)
@@ -138,26 +176,24 @@ def simple_view():
 
     if page == assistant_page:
         st.subheader("Interroger les données")
-        selected = st.multiselect("IRIS de référence (facultatif)", list(labels), max_selections=8)
+        default = [label for label, code in labels.items() if code == st.session_state.get("assistant_map_iris")]
+        selected = st.multiselect("IRIS de référence (facultatif)", list(labels), default=default, max_selections=8)
+        codes = [labels[label] for label in selected]
         planner, planner_name = assistant_planner(cloud)
         question = st.text_input("Question", max_chars=600,
-                                 placeholder="Exemple : Quelle est la couverture globale à 500 m ?")
-        if st.button("Interroger", disabled=not question.strip()):
+                                 placeholder="Exemple : Quelle est la couverture à 500 m de cet IRIS ?")
+        submitted = st.button("Interroger", disabled=not question.strip())
+        if cloud:
+            cloud_conversation(store, codes, planner, planner_name, question, submitted)
+        elif submitted:
             with st.spinner("Vérification des données…"):
-                result = answer(question, store, [labels[label] for label in selected],
-                                planner=planner, planner_name=planner_name)
-                st.markdown(result.explanation)
-                st.caption(f"Mode : {result.backend}")
-                if result.fallback_reason:
-                    st.warning(f"Repli déterministe. {result.fallback_reason}")
-                if result.facts:
-                    with st.expander("Voir les preuves et les sources", expanded=True):
-                        evidence = [{"Réf.": i, "Fait": f.label, "IRIS": f.area, "Valeur": str(f.value) if f.value is not None else "",
-                                     "Unité": f.unit, "Source": f.source, "Donnée manquante": f.missing}
-                                    for i, f in enumerate(result.facts, 1)]
-                        st.dataframe(evidence, use_container_width=True, hide_index=True)
-                        st.code(f"SHA-256 des indicateurs : {store.fingerprint}", language=None)
-        st.caption("Questions prises en charge : couverture, densité, comparaison d’IRIS, PMR et indice exploratoire.")
+                result = answer(question, store, codes, planner=planner, planner_name=planner_name)
+            show_answer(result, store.fingerprint)
+        if cloud:
+            st.caption("Sélectionnez un quartier, puis essayez « Bilan de cet IRIS », "
+                       "« Couverture à 500 m ? » ou « Et à 300 m ? ». Pour comparer, sélectionnez deux quartiers ou plus.")
+        else:
+            st.caption("Questions prises en charge : couverture, densité, comparaison d’IRIS, PMR et indice exploratoire.")
 
     if page == "Méthode et données":
         st.markdown((ROOT / "DECISION_METHOD.md").read_text())

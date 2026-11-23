@@ -7,7 +7,10 @@ from pathlib import Path
 import re
 import unicodedata
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
+from collections import deque
+from threading import Lock
+from time import monotonic
 
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -348,25 +351,87 @@ def ollama_plan(question, tool_options, facts, correction=False, model=MODEL):
         return json.loads(response.read(128_000))["message"]["content"]
 
 
-def cloud_plan(tool_options, facts, correction, api_key, model):
-    # The question stays on the server. Send only candidate IDs and metric labels.
-    evidence = [{"id": fact.id, "metric": fact.label} for fact in facts]
+class GeminiLimit(URLError):
+    pass
+
+
+class GeminiBudget:
+    """Bound request rate and daily quota within one server process."""
+
+    def __init__(self):
+        self.lock = Lock()
+        self.requests = deque()
+        self.cooldown_until = 0
+
+    def reserve(self, session_requests):
+        with self.lock:
+            now = monotonic()
+            for requests, window in ((self.requests, 86400), (session_requests, 600)):
+                while requests and requests[0] <= now - window:
+                    requests.popleft()
+            if (now < self.cooldown_until or len(self.requests) >= 100 or len(session_requests) >= 5
+                    or self.requests and now - self.requests[-1] < 12):
+                raise GeminiLimit("Application quota")
+            self.requests.append(now)
+            session_requests.append(now)
+
+    def pause(self):
+        with self.lock:
+            self.cooldown_until = monotonic() + 60
+
+
+def gemini_plan(tool_options, facts, api_key, session_requests, budget):
+    budget.reserve(session_requests)
+    # The verified renderer owns all prose and numbers. Gemini only prioritizes evidence.
+    candidates = [{"id": fact.id, "metric": fact.label} for fact in facts]
     data = json.dumps({
-        "model": model,
-        "max_completion_tokens": 100,
-        "response_format": {"type": "json_object"},
-        "messages": [
-            {"role": "system", "content": "Return a JSON object with tool and headline_fact. "
-             "Choose a supplied tool and the ID of a supplied headline fact. Return no other fields."},
-            {"role": "user", "content": json.dumps({"tools": tool_options, "evidence": evidence,
-                                                    "retry": correction}, ensure_ascii=False)},
-        ],
+        "contents": [{"parts": [{"text": "Choisis le fait à présenter en premier pour une explication SIG simple. "
+                                 + json.dumps({"outils": tool_options, "preuves": candidates}, ensure_ascii=False)}]}],
+        "generationConfig": {
+            "temperature": 0,
+            "maxOutputTokens": 128,
+            "thinkingConfig": {"thinkingBudget": 0},
+            "responseMimeType": "application/json",
+            "responseSchema": {
+                "type": "OBJECT",
+                "properties": {
+                    "tool": {"type": "STRING", "enum": list(tool_options)},
+                    "headline_fact": {"type": "STRING", "enum": [fact.id for fact in facts]},
+                },
+                "required": ["tool", "headline_fact"],
+            },
+        },
     }).encode()
-    request = Request("https://api.openai.com/v1/chat/completions", data=data, headers={
-        "Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
-    })
-    with build_opener(NoRedirect()).open(request, timeout=8) as response:
-        return json.loads(response.read(128_000))["choices"][0]["message"]["content"]
+    request = Request(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
+        data=data, headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+    )
+    try:
+        with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=8) as response:
+            return json.loads(response.read(32000))["candidates"][0]["content"]["parts"][0]["text"]
+    except HTTPError as exc:
+        try:
+            if exc.code == 429:
+                budget.pause()
+                raise GeminiLimit("Provider quota") from None
+            raise
+        finally:
+            exc.close()
+
+
+def follow_up(question, previous):
+    """Expand short radius and comparison follow-ups from a verified prior intent."""
+    if previous is None:
+        return question
+    q = normalize(question).strip(" ?!.,")
+    if q in {"et a 300 m", "et a 500 m", "et 300 m", "et 500 m"}:
+        scope = " ".join(previous.codes) or "globale"
+        return f"Couverture {scope} à {q.split()[-2]} m"
+    if q in {"et la densite", "et les arrets", "et le pmr", "et la couverture", "et le score"} and not previous.codes:
+        return f"{question.rstrip(' ?!.')} globale"
+    if q in {"compare les", "et la comparaison", "compare ces iris"} and len(previous.codes) >= 2:
+        return "Comparer les IRIS " + " ".join(previous.codes)
+    return question
 
 
 def format_value(fact):
@@ -394,7 +459,7 @@ def verify(store, intent, tool, facts, explanation):
         raise ValueError("Evidence or rendered explanation does not reconcile")
 
 
-def answer(question, store, selected=(), planner=None, planner_name="Ollama"):
+def answer(question, store, selected=(), planner=None, planner_name="Ollama", max_attempts=MAX_MODEL_ATTEMPTS):
     intent, error = identify(question, list(selected), store)
     if error:
         return Answer(status="clarification_or_unsupported", explanation=error, facts=[], backend="déterministe")
@@ -403,7 +468,7 @@ def answer(question, store, selected=(), planner=None, planner_name="Ollama"):
     facts = execute(store, tool, intent)
     fallback_reason = None
     if planner and facts:
-        for attempt in range(MAX_MODEL_ATTEMPTS):
+        for attempt in range(max_attempts):
             try:
                 plan = Plan.model_validate_json(planner(question, options, facts, bool(attempt)))
                 selected_facts = execute(store, plan.tool, intent)
@@ -414,6 +479,9 @@ def answer(question, store, selected=(), planner=None, planner_name="Ollama"):
                 verify(store, intent, plan.tool, selected_facts, explanation)
                 return Answer(status="ok", explanation=explanation, facts=selected_facts,
                               backend=f"{planner_name} + vérification", tool=plan.tool)
+            except GeminiLimit:
+                fallback_reason = "Limite de requêtes Gemini atteinte."
+                break
             except (URLError, OSError) as exc:
                 LOG.warning("planner_unavailable=%s", type(exc).__name__)
                 fallback_reason = f"{planner_name} indisponible ou modèle inaccessible."
