@@ -56,11 +56,11 @@ COVERAGE = ("coverage_300m_pct", "coverage_500m_pct")
 PRIORITY = ("priority_score", "priority_low", "priority_high", "priority_rank",
             "coverage_contribution", "density_contribution", "pmr_contribution")
 REPORTS = {
-    "coverage": ("Couverture", "Les rayons sont des distances à vol d’oiseau. Les surfaces des tampons sont fusionnées avant calcul.", METHOD_SOURCE),
-    "pmr": ("PMR", "Les statuts positifs, négatifs et inconnus sont comptés séparément. La part positive utilise les statuts renseignés.", METHOD_SOURCE),
+    "coverage": ("Couverture", "La couverture indique quelle part du quartier se trouve assez près d’un arrêt, à vol d’oiseau. Les zones qui se recoupent sont comptées une seule fois.", METHOD_SOURCE),
+    "pmr": ("PMR", "Les données précisent si un arrêt est accessible aux personnes à mobilité réduite (PMR), ou si son statut reste inconnu. Le pourcentage utilise les arrêts dont le statut est connu.", METHOD_SOURCE),
     "priority": ("Indice exploratoire", "Un score élevé invite à examiner le secteur. Les poids sont des hypothèses et la fourchette reflète uniquement les statuts PMR inconnus.", DECISION_SOURCE),
     "density": ("Densité", "La densité divise les arrêts affectés à l’IRIS par sa superficie en kilomètres carrés.", METHOD_SOURCE),
-    "general": ("Méthode", "Les points TCL sont rattachés aux IRIS par jointure spatiale. La couverture utilise aussi les points extérieurs. Les indicateurs portent sur la géographie du réseau.", METHOD_SOURCE),
+    "general": ("Méthode", "Le nombre d’arrêts compte ceux qui sont dans le quartier. La couverture tient aussi compte des arrêts proches situés hors du quartier.", METHOD_SOURCE),
 }
 
 
@@ -263,7 +263,7 @@ def identify(question, selected, store):
     topics = [key for key, pattern in {
         "priority": r"priorit|score|indice|uncertainty|incertitude",
         "pmr": r"\bpmr\b|mobilite reduite|wheelchair|\b(?:in)?accessib\w*\b",
-        "coverage": r"couvert|coverage|buffer|\b(?:300|500) (?:m|metres?|meters?)\b",
+        "coverage": r"couvert|coverage|buffer|\b(?:300|500)\s*(?:m|metres?|meters?)\b",
         "density": r"densit",
         "stops": r"\barrets?\b|\bstops?\b",
     }.items() if re.search(pattern, q)] or ["general"]
@@ -273,7 +273,8 @@ def identify(question, selected, store):
             topics.remove("stops")
     topic, *additional = topics
     additional = tuple(additional)
-    if re.search(r"\b(methode|methodology|definition|signifie|comment est calcule|comment calculez|explique)\b", q):
+    methodology = re.search(r"\b(methode|methodology|definition|signifie|comment est calcule|comment calculez)\b", q)
+    if methodology or (not selected and re.search(r"\bexplique\b", q)):
         return Intent(topic=topic, additional_topics=additional, codes=[], mode="method"), None
     codes, error = store.resolve(question, selected)
     if error:
@@ -288,14 +289,14 @@ def identify(question, selected, store):
         return None, "Sélectionnez au moins deux IRIS ou indiquez leurs codes."
     if summary and not comparison and not re.search(r"\b\d{9}\b", q):
         codes = []
-    if topic == "general" and not (comparison or codes and re.search(r"\b(indicateurs?|bilan|profil|iris|fiche)\b", q)):
+    if topic == "general" and not (comparison or codes and re.search(r"\b(indicateurs?|bilan|profil|iris|fiche|desservi\w*)\b", q)):
         return None, "Précisez un indicateur ou sélectionnez un IRIS. Exemples : couverture, densité, PMR ou priorité."
     if not codes and not (ranking or summary):
         return None, "Précisez le nom ou le code IRIS, ou demandez une statistique globale."
     if not codes and "priority" in topics and not ranking:
         return None, "Sélectionnez un IRIS ou demandez le classement de priorité."
-    radius = 300 if re.search(r"\b300\b", q) and not re.search(r"\b500\b", q) else (
-        500 if re.search(r"\b500\b", q) and not re.search(r"\b300\b", q) else None)
+    radius = 300 if re.search(r"\b300(?=\b|m\b)", q) and not re.search(r"\b500(?=\b|m\b)", q) else (
+        500 if re.search(r"\b500(?=\b|m\b)", q) and not re.search(r"\b300(?=\b|m\b)", q) else None)
     high = bool(re.search(r"\b(plus|meilleure?s?|highest|top|classement)\b", q))
     low = bool(re.search(r"\b(faible\w*|moins|pire|lowest|moindre)\b", q))
     return Intent(topic=topic, additional_topics=additional, codes=codes, radius=radius,
@@ -423,7 +424,7 @@ def follow_up(question, previous):
     """Expand short radius and comparison follow-ups from a verified prior intent."""
     if previous is None:
         return question
-    q = normalize(question).strip(" ?!.,")
+    q = re.sub(r"(300|500)m\b", r"\1 m", normalize(question)).strip(" ?!.,")
     if q in {"et a 300 m", "et a 500 m", "et 300 m", "et 500 m"}:
         scope = " ".join(previous.codes) or "globale"
         return f"Couverture {scope} à {q.split()[-2]} m"
@@ -481,6 +482,16 @@ def answer(question, store, selected=(), planner=None, planner_name="Ollama", ma
                               backend=f"{planner_name} + vérification", tool=plan.tool)
             except GeminiLimit:
                 fallback_reason = "Limite de requêtes Gemini atteinte."
+                break
+            except HTTPError as exc:
+                LOG.warning("planner_http_error=%s status=%s", planner_name, exc.code)
+                if exc.code in (401, 403):
+                    fallback_reason = f"{planner_name} a refusé l’accès. Vérifiez l’autorisation du service."
+                elif exc.code in (400, 404):
+                    fallback_reason = f"{planner_name} a refusé la requête ou le modèle est indisponible."
+                else:
+                    fallback_reason = f"{planner_name} est temporairement indisponible."
+                exc.close()
                 break
             except (URLError, OSError) as exc:
                 LOG.warning("planner_unavailable=%s", type(exc).__name__)

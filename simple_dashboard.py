@@ -74,7 +74,9 @@ def gemini_budget():
 def assistant_planner(cloud):
     if cloud:
         api_key = os.getenv("GEMINI_API_KEY", "").strip()
-        if api_key and st.checkbox("Utiliser Gemini", value=True):
+        if not api_key:
+            st.caption("Mode déterministe. Gemini n’est pas configuré sur ce serveur.")
+        elif st.checkbox("Utiliser Gemini", value=True):
             requests = st.session_state.setdefault("gemini_requests", deque())
             budget = gemini_budget()
 
@@ -102,32 +104,54 @@ def show_answer(result, fingerprint):
             st.code(f"SHA-256 des indicateurs : {fingerprint}", language=None)
 
 
-def cloud_conversation(store, selected, planner, planner_name, question, submitted):
+def assistant_panel(store, map_codes):
+    """Render the shared chat after the current map selection is known."""
+    st.header("🤖 Assistant IA")
+    st.caption("Posez une question sur les arrêts, leur proximité ou leur accessibilité.")
+    labels = {store.label(code): code for code in store.frame.index}
+    context = [store.label(code) for code in map_codes if code in store.frame.index]
+    # Preserve manual choices until the actual map selection changes.
+    if st.session_state.get("gis_map_context") != context:
+        st.session_state["gis_map_context"] = context
+        st.session_state["gis_chat_areas"] = context.copy()
+    selected = st.multiselect("Quartiers de référence", list(labels), key="gis_chat_areas",
+                              max_selections=8, placeholder="Sélectionnez des quartiers à comparer")
+    areas = [labels[label] for label in selected]
+    planner, planner_name = assistant_planner(os.getenv("TCL_MODE") == "cloud")
     history = st.session_state.setdefault("gis_conversation", deque(maxlen=6))
-    if st.button("Nouvelle conversation"):
+    if history and st.button("Nouvelle conversation"):
         history.clear()
-    if submitted:
-        context = history[-1][2] if history else None
-        previous = context if context is not None and (not selected or list(selected) == context.codes) else None
-        effective_question = follow_up(question, previous)
-        codes = selected or (previous.codes if previous else [])
-        intent, _ = identify(effective_question, codes, store)
-        with st.spinner("Vérification des données…"):
-            result = answer(effective_question, store, codes, planner=planner,
-                            planner_name=planner_name, max_attempts=1)
-        history.append((question, result, intent or previous, store.fingerprint))
-    for prompt, result, _, fingerprint in history:
-        with st.chat_message("user"):
-            st.text(prompt)
-        with st.chat_message("assistant"):
-            show_answer(result, fingerprint)
+    messages = st.container(height=300) if history else st.container()
+    # A column places the input inline on older Streamlit releases.
+    input_column, = st.columns(1)
+    question = input_column.chat_input("Ex. Quelle part de ce quartier est à moins de 500 m d’un arrêt ?",
+                                       max_chars=600, key="gis_chat_question")
+    if question and question.strip():
+        previous = history[-1][2] if history and history[-1][4] == areas else None
+        codes = previous.codes if previous and not areas else areas
+        question_for_data = follow_up(question, previous)
+        intent, _ = identify(question_for_data, codes, store)
+        with messages, st.spinner("Vérification des données…"):
+            result = answer(question_for_data, store, codes, planner=planner, planner_name=planner_name,
+                            max_attempts=1 if planner_name == "Gemini" else 2)
+        history.append((question, result, intent or previous, store.fingerprint, areas.copy()))
+    with messages:
+        for prompt, result, _, fingerprint, _ in history:
+            with st.chat_message("user"):
+                st.text(prompt)
+            with st.chat_message("assistant"):
+                show_answer(result, fingerprint)
+
+
+def indicator_store(weights=None):
+    path = RESULTS / "iris_indicators.csv"
+    return facts((weights or Weights()).model_dump_json(), path.stat().st_mtime_ns)
 
 
 def simple_view():
     st.caption("Aide à l’exploration du réseau TCL dans les quartiers de la Métropole de Lyon")
-    cloud = os.getenv("TCL_MODE") == "cloud"
-    assistant_page = "Assistant" if cloud else "Assistant local"
-    page = st.sidebar.radio("Explorer", ["Vue d’ensemble", "Comparer les quartiers", assistant_page, "Méthode et données"])
+    page = st.sidebar.radio("Explorer", ["Vue d’ensemble", "Comparer les quartiers", "Méthode et données"])
+    map_codes = None
     with st.sidebar.expander("Poids de l’indice"):
         c = st.slider("Couverture", 1, 100, 60)
         d = st.slider("Densité d’arrêts", 0, 100, 20)
@@ -135,8 +159,7 @@ def simple_view():
         n = st.slider("Part du rayon de 300 m dans la couverture", 0, 100, 50)
         st.caption("Les poids sont ramenés à 100 % avant calcul.")
     weights = Weights(coverage=c, density=d, pmr=p, near_share=n / 100)
-    path = RESULTS / "iris_indicators.csv"
-    store = facts(weights.model_dump_json(), path.stat().st_mtime_ns)
+    store = indicator_store(weights)
     rows = store.frame.reset_index()
     labels = {store.label(code): code for code in rows.iris_code}
     st.info("Un indice élevé signale un secteur à examiner. Les rayons représentent une distance à vol d’oiseau.")
@@ -152,11 +175,12 @@ def simple_view():
         selected = labels[st.selectbox("Sélectionner un IRIS", list(labels))]
         clicked = priority_map(rows, [selected])
         active = clicked if clicked in store.frame.index else selected
-        st.session_state["assistant_map_iris"] = active
+        map_codes = [active]
         details(store, active)
 
     if page == "Comparer les quartiers":
         selected = st.multiselect("Choisir jusqu’à huit IRIS", list(labels), list(labels)[:2], max_selections=8)
+        map_codes = [labels[label] for label in selected]
         if selected:
             subset = rows.set_index("iris_code").loc[[labels[label] for label in selected]].copy()
             subset["Quartier"] = selected
@@ -167,33 +191,12 @@ def simple_view():
                             use_container_width=True)
             st.plotly_chart(px.bar(renamed, x="Quartier", y=["Positif", "Négatif", "Inconnu"],
                                    labels={"value": "Nombre d’arrêts"}, title="Statuts PMR"), use_container_width=True)
-            priority_map(rows, [labels[label] for label in selected])
+            priority_map(rows, map_codes)
             display = subset[["Quartier", "stops", "stops_per_km2", "priority_score",
                               "priority_low", "priority_high", "pmr_completeness_pct"]]
             st.dataframe(display.set_axis(["Quartier", "Arrêts", "Arrêts/km²", "Score",
                                            "Borne basse", "Borne haute", "PMR renseigné (%)"], axis=1),
                          hide_index=True, use_container_width=True)
-
-    if page == assistant_page:
-        st.subheader("Interroger les données")
-        default = [label for label, code in labels.items() if code == st.session_state.get("assistant_map_iris")]
-        selected = st.multiselect("IRIS de référence (facultatif)", list(labels), default=default, max_selections=8)
-        codes = [labels[label] for label in selected]
-        planner, planner_name = assistant_planner(cloud)
-        question = st.text_input("Question", max_chars=600,
-                                 placeholder="Exemple : Quelle est la couverture à 500 m de cet IRIS ?")
-        submitted = st.button("Interroger", disabled=not question.strip())
-        if cloud:
-            cloud_conversation(store, codes, planner, planner_name, question, submitted)
-        elif submitted:
-            with st.spinner("Vérification des données…"):
-                result = answer(question, store, codes, planner=planner, planner_name=planner_name)
-            show_answer(result, store.fingerprint)
-        if cloud:
-            st.caption("Sélectionnez un quartier, puis essayez « Bilan de cet IRIS », "
-                       "« Couverture à 500 m ? » ou « Et à 300 m ? ». Pour comparer, sélectionnez deux quartiers ou plus.")
-        else:
-            st.caption("Questions prises en charge : couverture, densité, comparaison d’IRIS, PMR et indice exploratoire.")
 
     if page == "Méthode et données":
         st.markdown((ROOT / "DECISION_METHOD.md").read_text())
@@ -212,3 +215,5 @@ def simple_view():
         }), hide_index=True, use_container_width=True)
         st.download_button("Télécharger les indices avec les poids actifs", rows.to_csv(index=False),
                            "indices_iris.csv", "text/csv")
+
+    return store, map_codes

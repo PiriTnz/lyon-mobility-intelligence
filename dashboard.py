@@ -7,6 +7,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from map_data import map_extent, map_layer
+from simple_dashboard import assistant_panel, indicator_store, simple_view
 
 ROOT = Path(__file__).parent
 SOURCE = ROOT / "processed"
@@ -16,9 +17,21 @@ st.title("Lyon Mobility Intelligence")
 with st.sidebar.expander("Sources et licence des données"):
     st.markdown((ROOT / "DATA_SOURCES.md").read_text(encoding="utf-8"))
 mode = st.sidebar.selectbox("Mode", ["Vue simple", "Mode expert"], key="dashboard_mode")
+assistant_slot = st.container()
+map_codes = None
+
+
+def show_assistant(store, active_codes):
+    if active_codes is not None:
+        st.session_state["dashboard_map_codes"] = active_codes
+    with assistant_slot:
+        assistant_panel(store, st.session_state.get("dashboard_map_codes", []))
+        st.divider()
+
+
 if mode == "Vue simple":
-    from simple_dashboard import simple_view
-    simple_view()
+    store, map_codes = simple_view()
+    show_assistant(store, map_codes)
     st.stop()
 st.caption("TCL stop points · Métropole de Lyon IRIS · Geographic accessibility")
 
@@ -113,7 +126,7 @@ LAYER_OPTIONS = {
     "Stops outside primary IRIS": ("unmatched", "unmatched_stops", "#c46a24", .82, 1),
 }
 
-def draw_map(key, defaults, focus=(), highlight=()):
+def draw_map(key, defaults, focus=(), highlight=(), selection=""):
     with st.expander("Map layers", expanded=key == "network"):
         enabled = st.multiselect("Visible layers", list(LAYER_OPTIONS), default=defaults, key=key+"_layers")
         radius = st.radio("IRIS color scale", ["500 m coverage", "300 m coverage"],
@@ -131,7 +144,7 @@ def draw_map(key, defaults, focus=(), highlight=()):
     bounds = map_extent((extents[code] for code in focus) if focus else extents.values())
     gis = components.declare_component("lyon_gis", path=str(ROOT/"map_component"))
     return gis(layers=layers, bounds=bounds, metric=f"coverage_{radius}m_pct",
-               highlight=list(highlight), key=key + "_" + "_".join(focus), default=None)
+               highlight=list(highlight), key=key + "_" + "_".join(focus) + "_" + selection, default=None)
 
 def iris_details(code):
     row = by_code.loc[code]
@@ -155,6 +168,7 @@ if page == "GIS map":
     st.write("Click an IRIS to open its indicators below. Zoom in and click a stop to see its attributes.")
     selected = draw_map("network", ["IRIS boundaries","Tram routes","Metro and funicular routes"])
     if selected in names:
+        map_codes = [selected]
         iris_details(selected)
 
 if page == "IRIS explorer":
@@ -164,8 +178,10 @@ if page == "IRIS explorer":
     choices = {names[code]: code for code in options.iris_code}
     chosen = choices[st.selectbox("Find an IRIS", list(choices))]
     selected = draw_map("explorer", ["IRIS boundaries","500 m uncovered"],
-                        focus=(chosen,) if commune != "All communes" else (), highlight=(chosen,))
-    iris_details(selected if selected in names else chosen)
+                        focus=(chosen,) if commune != "All communes" else (), highlight=(chosen,), selection=chosen)
+    active = selected if selected in names else chosen
+    map_codes = [active]
+    iris_details(active)
     st.subheader("Lowest geographic coverage")
     st.dataframe(options.nsmallest(12,"coverage_500m_pct")[["iris_name","commune","stops","coverage_500m_pct"]],
                  hide_index=True,use_container_width=True)
@@ -175,6 +191,7 @@ if page == "Compare IRIS":
     choices = {label: code for code, label in names.items()}
     selections = st.multiselect("IRIS areas", list(choices), default=list(choices)[:2], max_selections=8)
     picked = [choices[label] for label in selections]
+    map_codes = picked
     if picked:
         comparison = table[table.iris_code.isin(picked)].copy()
         comparison["IRIS"] = comparison.iris_code.map(names)
@@ -212,3 +229,6 @@ if page == "Exports":
                     ".md": "text/markdown", ".json": "application/json"}[extension]
             st.download_button(filename, (folder / filename).read_bytes(), file_name=filename,
                                mime=mime, key=str(folder / filename))
+
+if (RESULTS / "iris_indicators.csv").is_file():
+    show_assistant(indicator_store(), map_codes)
