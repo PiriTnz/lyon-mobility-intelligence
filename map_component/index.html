@@ -24,7 +24,23 @@ const canvas = document.querySelector("canvas");
 const ctx = canvas.getContext("2d");
 const detail = document.querySelector("#detail");
 const legend = document.querySelector("#legend");
-let data, scale, cx, cy, width, height, drag, moved, picked;
+let data, scale, cx, cy, width, height, drag, moved, picked, selection;
+function copy(key, fallback) {return data.strings?.[key] ?? fallback;}
+function describe(feature, isIris){
+  const p=feature.properties;
+  if(isIris){
+    const radius=data.metric === "coverage_300m_pct" ? 300 : 500;
+    const value=p[data.metric];
+    const distance=copy("distance", "within {radius} m").replace("{radius}", radius);
+    detail.textContent=p.iris_name+" · "+p.commune+" · "+
+      (data.metric === "priority_score" ? value.toFixed(1)+" / 100" : value.toFixed(1)+"% "+distance);
+  }else{
+    const state=p.pmr_status_normalized;
+    const status={yes:copy("accessible","Accessible"),no:copy("inaccessible","Inaccessible"),
+                  unknown:copy("unknown","Unknown accessibility")};
+    detail.textContent=[p.nom,p.commune,state && status[state],p.desserte && copy("services","Routes")+" "+p.desserte].filter(Boolean).join(" · ");
+  }
+}
 const xFactor = Math.cos(45.75 * Math.PI / 180);
 const coverageColors = ["#f4ded0","#e8b592","#c5d9ee","#92b8de","#568dc6"];
 const priorityColors = ["#d9eee8","#aecfc4","#f3d6a4","#e3a17c","#bc563e"];
@@ -122,15 +138,13 @@ canvas.addEventListener("pointerup",e=>{
       const p=feature.properties;
       if(layer.id==="iris"){
         picked=p.iris_code;
-        detail.textContent=p.iris_name+" · "+p.commune+" · "+(
-          data.metric === "priority_score" ? p.priority_score.toFixed(1)+" / 100" :
-          data.metric === "coverage_300m_pct" ? p.coverage_300m_pct.toFixed(1)+"% within 300 m" :
-          p.coverage_500m_pct.toFixed(1)+"% within 500 m");
+        selection={feature, isIris:true};
+        describe(feature, true);
         draw();
         send("streamlit:setComponentValue",{value:p.iris_code,dataType:"json"});
       }else{
-        detail.textContent=[p.nom,p.commune,p.pmr_status_normalized && "PMR "+p.pmr_status_normalized,
-          p.desserte && "Services "+p.desserte].filter(Boolean).join(" · ");
+        selection={feature, isIris:false};
+        describe(feature, false);
       }
       return;
     }
@@ -139,10 +153,18 @@ canvas.addEventListener("pointerup",e=>{
 window.addEventListener("message",e=>{
   if(e.source!==parent || e.data.type!=="streamlit:render")return;
   data=e.data.args;
-  if(data.language === "fr"){
-    document.querySelector("#reset").textContent="Recentrer";
-    if(!picked) detail.textContent="Cliquez sur un IRIS pour voir son indice";
+  document.documentElement.lang=data.language || "en";
+  canvas.setAttribute("aria-label",copy("map_description","Interactive Lyon map"));
+  document.querySelector("#reset").textContent=copy("reset","Fit IRIS");
+  document.querySelector("#plus").setAttribute("aria-label",copy("zoom_in","Zoom in"));
+  document.querySelector("#minus").setAttribute("aria-label",copy("zoom_out","Zoom out"));
+  if(selection){
+    const props=selection.feature.properties;
+    const current=selection.isIris ? data.layers.find(layer=>layer.id==="iris")?.features.find(f=>f.properties.iris_code===props.iris_code) : selection.feature;
+    if(current) describe(current,selection.isIris);
+    else selection=null;
   }
+  if(!selection) detail.textContent=copy("details","Click an IRIS area or stop for details");
   legend.replaceChildren();
   for(const layer of data.layers){
     const label=document.createElement("div"), swatch=document.createElement("span");
@@ -150,7 +172,7 @@ window.addEventListener("message",e=>{
   }
   if(data.metric){
     const label=document.createElement("div");
-    label.textContent=data.metric === "priority_score" ? "Indice exploratoire (0–100)" : "IRIS coverage 0–100%";
+    label.textContent=data.metric === "priority_score" ? copy("priority","Priority score (0–100)") : copy("coverage","IRIS coverage 0–100%");
     const ramp=document.createElement("div");
     for(const color of colors()){const swatch=document.createElement("span");swatch.style.backgroundColor=color;ramp.append(swatch)}
     legend.append(label,ramp)
