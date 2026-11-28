@@ -14,7 +14,7 @@ from shapely.ops import transform, unary_union
 from shapely.prepared import prep
 
 from assistant import mentioned_transport_modes, normalize
-from data_catalog import DATA, ROOT, file_version, stop_identity_digest
+from data_catalog import DATA, ROOT, file_version, geojson_properties, stop_identity_digest
 from spatial import forward
 
 ROUTES = ("bus", "tram", "rail")
@@ -160,8 +160,7 @@ def iris_codes(areas):
 def route_modes(versions):
     lookup = {}
     for dataset in ROUTES:
-        for feature in records(dataset):
-            p = feature["properties"]
+        for p in geojson_properties(ROOT / source(dataset)):
             family = FAMILIES.get(p["famille_transport"])
             if family and p["code_ligne"]:
                 lookup.setdefault(p["code_ligne"].strip().upper(), set()).add(family)

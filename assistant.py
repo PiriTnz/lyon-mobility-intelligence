@@ -18,7 +18,9 @@ from time import monotonic
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from data_catalog import geojson_properties
 from decision import ROOT, Weights, read_indicators, score
+from provider_io import GEMINI_CALLS, OLLAMA_CALLS
 
 LOG = logging.getLogger("lyon.assistant")
 def configure_logging(log_path):
@@ -167,8 +169,8 @@ def bus_stop_counts(paths, versions):
         return json.loads(path.read_bytes())["features"]
 
     def routes(path):
-        return {str(code).strip().upper() for feature in features(path)
-                if (code := feature["properties"]["code_ligne"])}
+        return {str(code).strip().upper() for properties in geojson_properties(path)
+                if (code := properties["code_ligne"])}
 
     try:
         stops, bus, tram, metro = paths
@@ -200,7 +202,7 @@ def bus_stop_counts(paths, versions):
         if not matched:
             raise StopDataUnavailable("No service records match bus routes")
         return dict(counts)
-    except (OSError, KeyError, TypeError, AttributeError, json.JSONDecodeError) as exc:
+    except (OSError, KeyError, TypeError, AttributeError, ValueError) as exc:
         raise StopDataUnavailable("Bus evidence unavailable") from exc
 
 
@@ -681,9 +683,11 @@ def ollama_plan(question, tool_options, facts, correction=False, model=MODEL):
                        "messages": [{"role": "user", "content": prompt}]}).encode()
     request = Request("http://127.0.0.1:11434/api/chat", data=data,
                       headers={"Content-Type": "application/json"})
-    opener = build_opener(ProxyHandler({}), NoRedirect())
-    with opener.open(request, timeout=12) as response:
-        return json.loads(response.read(128_000))["message"]["content"]
+    def fetch():
+        with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=12) as response:
+            return json.loads(response.read(128_000))["message"]["content"]
+
+    return OLLAMA_CALLS.run(12, fetch)
 
 
 class GeminiLimit(URLError):
@@ -761,6 +765,10 @@ def gemini_plan(tool_options, facts, api_key, session_requests, budget,
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
         data=data, headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
     )
+    return GEMINI_CALLS.run(8, lambda: legacy_gemini_response(request, budget))
+
+
+def legacy_gemini_response(request, budget):
     try:
         with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=8) as response:
             parts = json.loads(response.read(32000))["candidates"][0]["content"]["parts"]

@@ -15,9 +15,11 @@ from pydantic import Field
 
 from adjudicator import compare_blind
 from assistant import Answer, GEMINI_MODELS, NoRedirect, StrictModel, answer, identify, localized
+from chat_diagnostics import event, stage
 from data_catalog import DATA, file_version
 from gemini_agent import AgentFailure, GeminiTiming, RetryBudget, provider_reason, request_turn
 from independent_solver import interpret
+from provider_io import OLLAMA_CALLS
 from third_solver import freeze, solve_blind
 from verification import clean_solve, recompute, same, verify_answer
 
@@ -160,6 +162,7 @@ def collect(question, selected, previous, operation, locale, *, key, model, sess
         timing = timing or GeminiTiming.from_env()
         budget.reserve(session_requests)
     except (ValueError, URLError) as exc:
+        event("gemini", "preflight_failed", category=type(exc).__name__)
         return rows, provider_reason(exc, budget, locale)
     retry = RetryBudget(timing, monotonic() + timing.total)
     if transport is request_turn:
@@ -183,6 +186,7 @@ def collect(question, selected, previous, operation, locale, *, key, model, sess
                         raise AgentFailure("invalid_json_response") from None
         except (ValueError, TypeError, OSError, HTTPException, AttributeError) as exc:
             reason = provider_reason(exc, budget, locale)
+            event("gemini", "agent_failed", category=f"HTTP_{exc.code}" if isinstance(exc, HTTPError) else type(exc).__name__)
             row.update(status="unavailable", error=reason)
             if (isinstance(exc, HTTPError) and exc.code in {400, 401, 403, 404, 429, 503}) or isinstance(exc, TimeoutError):
                 break
@@ -232,8 +236,11 @@ def ollama_review(model, question, rows):
                                 ensure_ascii=False)}]}
     request = Request("http://localhost:11434/api/chat", data=json.dumps(payload).encode(),
                       headers={"Content-Type": "application/json"})
-    with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=12) as response:
-        return PlanReview.model_validate_json(json.loads(response.read(16000))["message"]["content"])
+    def review():
+        with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=12) as response:
+            return PlanReview.model_validate_json(json.loads(response.read(16000))["message"]["content"])
+
+    return OLLAMA_CALLS.run(12, review)
 
 
 def reviews(question, rows, reviewer):
@@ -308,10 +315,13 @@ def run_analysis(question, store, selected, previous, locale, *, cloud=False, lo
     except (ValueError, OSError, KeyError):
         expected, operation = None, "unsupported"
     empty = {"key": "", "model": "", "session_requests": [], "budget": None}
-    rows, reason = collect(question, selected, previous, operation, locale, **(provider or empty))
+    with stage("gemini"):
+        rows, reason = collect(question, selected, previous, operation, locale, **(provider or empty))
     status, differences = compare_plans(rows)
     if not provider:
         status = "deterministic_only"
+    if not provider or reason:
+        event("consensus", "deterministic_path", fallback=bool(provider))
     mismatch = bool(expected and any(row["plan"] != normalized(expected) for row in rows if row["plan"]))
     if mismatch:
         fields = sorted({field for row in rows if row["plan"] for field in row["plan"]
@@ -328,16 +338,19 @@ def run_analysis(question, store, selected, previous, locale, *, cloud=False, lo
                      for model in LOCAL_REVIEWERS]
 
     verify_started = monotonic()
-    independent = clean_solve(question, selected, previous)
+    with stage("independent_gis"):
+        independent = clean_solve(question, selected, previous)
     proof = {"source_solver": asdict(independent)}
     result = None
     if expected and independent.status == "ok" and normalized(plan_for(independent.plan)) == normalized(expected):
         try:
-            primary = recompute(store, independent.plan, locale)
-            result = verify_answer(question, store, selected, previous, independent, primary, locale)
+            with stage("primary_gis"):
+                primary = recompute(store, independent.plan, locale)
+                result = verify_answer(question, store, selected, previous, independent, primary, locale)
             proof.update(result.verification)
             if dispute:
-                third = solve_blind(freeze(question, selected, previous))
+                with stage("third_gis"):
+                    third = solve_blind(freeze(question, selected, previous))
                 issues = compare_blind(independent, third, same)
                 proof.update(third=third, independent_disagreement=issues)
                 if issues:
@@ -348,8 +361,9 @@ def run_analysis(question, store, selected, previous, locale, *, cloud=False, lo
             result = None
     elif expected is None and independent.status == "unsupported" and not dispute:
         # Preserve the existing self-verified deterministic queries outside the independent solver's vocabulary.
-        result = answer(redact_question(fallback_question or question, provider.get("key") if provider else None), store,
-                        selected if fallback_selected is None else fallback_selected, language=locale)
+        with stage("canonical_fallback"):
+            result = answer(redact_question(fallback_question or question, provider.get("key") if provider else None), store,
+                            selected if fallback_selected is None else fallback_selected, language=locale)
         if result.facts:
             proof["status"] = "canonical_fact_store"
             catalog_paths = {entry.path for entry in DATA.values()}
@@ -396,12 +410,13 @@ def run_analysis(question, store, selected, previous, locale, *, cloud=False, lo
                              list(selected if fallback_selected is None else fallback_selected), store, locale)
         parameters = intent.model_dump(mode="json") if intent else None
     sources = sorted({fact.source for fact in result.facts} | set(independent.versions))
-    report = {"question": question, "gemini_plans": rows, "consensus_status": status,
-              "disagreements": differences, "resolution": report_status, "local_reviews": local,
-              "validated_parameters": parameters,
-              "gis_result": [fact.model_dump(mode="json") for fact in result.facts],
-              "independent_verification": proof, "simple_explanation": simple, "expert_explanation": expert,
-              "data_sources": sources,
-              "execution_times_s": {"verification": round(monotonic()-verify_started, 6), "total": round(monotonic()-started, 6)}}
-    report["sha256"] = report_hash(report)
+    with stage("report_build"):
+        report = {"question": question, "gemini_plans": rows, "consensus_status": status,
+                  "disagreements": differences, "resolution": report_status, "local_reviews": local,
+                  "validated_parameters": parameters,
+                  "gis_result": [fact.model_dump(mode="json") for fact in result.facts],
+                  "independent_verification": proof, "simple_explanation": simple, "expert_explanation": expert,
+                  "data_sources": sources,
+                  "execution_times_s": {"verification": round(monotonic()-verify_started, 6), "total": round(monotonic()-started, 6)}}
+        report["sha256"] = report_hash(report)
     return result, report

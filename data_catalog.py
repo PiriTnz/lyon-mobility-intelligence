@@ -4,6 +4,7 @@ from functools import lru_cache
 import json
 from pathlib import Path
 
+import ijson
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parent
@@ -80,11 +81,26 @@ def geometry_table(dataset):
     return tuple(features)
 
 
+def geojson_properties(path):
+    """Yield feature attributes without allocating unused coordinate arrays."""
+    if path.stat().st_size > MAX_BYTES:
+        raise ValueError("Dataset exceeds the input resource limit")
+    try:
+        with path.open("rb") as stream:
+            for index, properties in enumerate(ijson.items(stream, "features.item.properties", use_float=True)):
+                if index >= MAX_ROWS or not isinstance(properties, dict):
+                    raise ValueError("Invalid GeoJSON properties or row limit exceeded")
+                yield properties
+    except ijson.JSONError:
+        raise ValueError("Invalid GeoJSON property source") from None
+
+
 @lru_cache(maxsize=12)
 def tabular(dataset):
     path = DATA[dataset].path
     if path.endswith(".geojson"):
-        frame = pd.DataFrame.from_records(feature["properties"] for feature in geometry_table(dataset))
+        file_version(path)
+        frame = pd.DataFrame.from_records(geojson_properties(ROOT / path))
     elif path.endswith(".csv"):
         file_version(path)
         file = ROOT / path
@@ -143,7 +159,8 @@ def _pinned_version(relative):
     stat = path.stat()
     if stat.st_size > MAX_BYTES:
         raise ValueError("Versioned file exceeds resource limit")
-    return (stat.st_mtime_ns, stat.st_size), hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as stream:
+        return (stat.st_mtime_ns, stat.st_size), hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def file_version(relative):

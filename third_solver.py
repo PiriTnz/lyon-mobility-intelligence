@@ -10,7 +10,7 @@ import unicodedata
 import numpy as np
 
 from assistant import mentioned_transport_modes
-from data_catalog import DATA, ROOT, file_version, stop_identity_digest
+from data_catalog import DATA, ROOT, file_version, geojson_properties, stop_identity_digest
 
 NAMES = ("indicators", "stops", "bus", "tram", "rail", "iris")
 MODE_NAMES = {"BUS": "bus", "TRA": "tram", "MET": "metro", "FUN": "funicular"}
@@ -49,7 +49,7 @@ def solve_blind(request, seconds=8):
     def finish(status, **items):
         return evidence(request, status, started, **items)
 
-    def read(name):
+    def read(name, *, properties_only=False):
         checkpoint()
         relative = DATA[name].path
         expected = dict(request.versions)[relative]
@@ -58,6 +58,8 @@ def solve_blind(request, seconds=8):
         if name == "indicators":
             with (ROOT / relative).open() as stream:
                 result = list(csv.DictReader(stream))
+        elif properties_only:
+            result = list(geojson_properties(ROOT / relative))
         else:
             result = json.loads((ROOT / relative).read_bytes())["features"]
         if len(result) > 12_000 or file_version(relative) != expected:
@@ -142,8 +144,7 @@ def solve_blind(request, seconds=8):
             lookup = {}
             if mode != "all" or graph:
                 for name in ("bus", "tram", "rail"):
-                    for feature in read(name):
-                        p = feature["properties"]
+                    for p in read(name, properties_only=True):
                         if p.get("code_ligne") and p.get("famille_transport") in MODE_NAMES:
                             lookup.setdefault(p["code_ligne"].strip().upper(), set()).add(MODE_NAMES[p["famille_transport"]])
             stops = [f["properties"] for f in read("stops")]

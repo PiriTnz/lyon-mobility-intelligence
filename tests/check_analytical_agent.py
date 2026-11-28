@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
@@ -270,6 +271,32 @@ def check_ml():
     print("PASS offline ML infrastructure validated with synthetic data only")
 
 
+def check_provider_deadline():
+    from provider_io import ProviderBusy, ProviderCalls, ProviderDeadline
+
+    calls = ProviderCalls(1)
+    release = Event()
+    try:
+        try:
+            calls.run(0.02, lambda: release.wait(2))
+        except ProviderDeadline:
+            pass
+        else:
+            raise AssertionError("Blocked provider did not return on its wall-clock deadline")
+        try:
+            calls.run(1, lambda: None)
+        except ProviderBusy:
+            pass
+        else:
+            raise AssertionError("Timed-out provider worker released its slot before exiting")
+    finally:
+        release.set()
+    assert calls.slots.acquire(timeout=1)
+    calls.slots.release()
+    assert calls.run(1, lambda: "ready") == "ready"
+    print("PASS hard provider deadline, retained capacity during blocked calls and recovery")
+
+
 def check_streamlit():
     import json
     from streamlit.testing.v1 import AppTest
@@ -311,6 +338,7 @@ if __name__ == "__main__":
     check_models(store)
     check_agent(store)
     check_retries()
+    check_provider_deadline()
     if "--skip-ml" not in sys.argv:
         check_ml()
     if "--streamlit" in sys.argv:

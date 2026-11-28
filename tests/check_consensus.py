@@ -75,6 +75,10 @@ def check_settings():
 
 def main():
     check_settings()
+    from data_catalog import geometry_table, tabular
+    before = geometry_table.cache_info().currsize
+    assert {"code_ligne", "famille_transport"} <= set(tabular("bus").columns)
+    assert geometry_table.cache_info().currsize == before
     store = FactStore()
     expected = clean_solve(QUESTION, [], [])
     assert expected.plan.areas == ("69387",) and expected.plan.mode == "tram"

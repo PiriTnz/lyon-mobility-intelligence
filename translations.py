@@ -4,6 +4,8 @@ import streamlit as st
 
 
 UI = {
+    "chat_analysis_failed": ("L’analyse n’a pas abouti. Vous pouvez réessayer.",
+                             "The analysis could not finish. You can try again."),
     "analysis_method": ("Méthode et validation de l’analyse", "Analysis method and verification"),
     "download_analysis": ("Télécharger le rapport JSON", "Download JSON analysis report"),
     "verification_unsupported": ("Vérification non prise en charge", "Unsupported verification"),

@@ -8,7 +8,7 @@ FILES = (
     "dashboard.py", "simple_dashboard.py", "assistant.py", "decision.py", "map_data.py", "translations.py",
     "DECISION_METHOD.md", "DATA_SOURCES.md", "README.md", "requirements.txt", "render.yaml", ".gitignore", ".streamlit/config.toml",
     "map_component/index.html", "source_panel.py", "dashboard.css",
-    "data_catalog.py", "analytical_tools.py", "gemini_agent.py", "consensus.py", "graph_explorer.py",
+    "data_catalog.py", "analytical_tools.py", "gemini_agent.py", "consensus.py", "chat_diagnostics.py", "provider_io.py", "graph_explorer.py",
     "mathematical_models.py", "transport_graph.py", "independent_solver.py", "verification.py", "third_solver.py", "adjudicator.py", "spatial.py", "ANALYTICAL_AGENT.md",
     "phase2/METHODOLOGY.md", "phase2/validation.json", "phase2/iris_indicators.csv",
     "phase2/iris_indicators.geojson", "phase2/covered_300m.geojson", "phase2/covered_500m.geojson",

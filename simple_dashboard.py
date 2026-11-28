@@ -4,6 +4,7 @@ import os
 import re
 from collections import deque
 from pathlib import Path
+from uuid import uuid4
 
 import pandas as pd
 import plotly.express as px
@@ -11,6 +12,7 @@ import streamlit as st
 from streamlit.components.v1 import declare_component
 
 from assistant import FactStore, GeminiBudget, display_fact, follow_up, identify
+from chat_diagnostics import event, request_context, stage
 from decision import Weights, diagnose, rank_uncertainty
 from gemini_agent import gemini_settings, prior_context
 from graph_explorer import graph_explorer, show_trace
@@ -113,6 +115,41 @@ def show_answer(result, fingerprint):
             st.code(f"{tr('evidence_fingerprint')} · {fingerprint}", language=None)
 
 
+def capture_question():
+    question = st.session_state.get("gis_chat_question")
+    if question and question.strip():
+        request_id = uuid4().hex
+        with request_context(request_id), stage("widget_submit"):
+            st.session_state.setdefault("gis_pending_questions", deque()).append((request_id, question))
+
+
+def resolve_turn(question, store, areas, history, locale, cloud, provider):
+    with stage("session_context"):
+        previous = history[-1][2] if history and history[-1][4] == areas else None
+        codes = previous.codes if previous and not areas else areas
+        references = prior_context(history)
+        if not any(char.isdigit() for char in question) and re.search(
+            r"\b(?:first two|deux premiers|deux premières)\b", question, re.IGNORECASE
+        ) and len(references) >= 2:
+            codes = references[:2]
+        question_for_data = follow_up(question, previous)
+        intent, _ = identify(question_for_data, codes, store, locale)
+        report_scope = (history[-1][5].get("validated_parameters") or {}).get("scope") if history and len(history[-1]) == 6 else None
+    options = {"cloud": cloud, "local_reviews": os.getenv("TCL_ENABLE_OLLAMA_REVIEW", "1") == "1",
+               "fallback_question": question_for_data, "fallback_selected": codes}
+    with stage("assistant"):
+        try:
+            with stage("consensus"):
+                result, report = run_analysis(question, store, areas, report_scope or references, locale,
+                                              provider=provider, **options)
+        except Exception as exc:
+            if provider is None:
+                raise
+            event("assistant", "fallback", category=type(exc).__name__, fallback=True)
+            result, report = run_analysis(question, store, areas, report_scope or references, locale, **options)
+    return question, result, intent or previous, store.fingerprint, areas.copy(), report
+
+
 def assistant_panel(store, map_codes, *, expert=False):
     """Render the shared chat after the current map selection is known."""
     st.header(tr('ai_assistant'))
@@ -138,29 +175,25 @@ def assistant_panel(store, map_codes, *, expert=False):
     messages = st.container(height=300) if history else st.container()
     # A column places the input inline on older Streamlit releases.
     input_column, = st.columns(1)
-    question = input_column.chat_input(tr('e_g_what_share_of_this_area'),
-                                       max_chars=600, key="gis_chat_question")
-    if question and question.strip():
-        question = redact_question(question, api_key)
-        previous = history[-1][2] if history and history[-1][4] == areas else None
-        codes = previous.codes if previous and not areas else areas
-        if not any(char.isdigit() for char in question) and re.search(
-            r"\b(?:first two|deux premiers|deux premières)\b", question, re.IGNORECASE
-        ):
-            referenced = prior_context(history)
-            if len(referenced) >= 2:
-                codes = referenced[:2]
-        question_for_data = follow_up(question, previous)
-        intent, _ = identify(question_for_data, codes, store, language())
-        with messages, st.spinner(tr('checking_the_data')):
-            report_scope = (history[-1][5].get("validated_parameters") or {}).get("scope") if history and len(history[-1]) == 6 else None
-            result, report = run_analysis(
-                question, store, areas, report_scope or prior_context(history), language(), cloud=cloud, provider=provider,
-                local_reviews=os.getenv("TCL_ENABLE_OLLAMA_REVIEW", "1") == "1",
-                fallback_question=question_for_data, fallback_selected=codes,
-            )
-        history.append((question, result, intent or previous, store.fingerprint, areas.copy(), report))
-    with messages:
+    input_column.chat_input(tr('e_g_what_share_of_this_area'), max_chars=600,
+                            key="gis_chat_question", on_submit=capture_question)
+    pending = st.session_state.setdefault("gis_pending_questions", deque())
+    request_id = None
+    locale = language()
+    while pending:
+        request_id, question = pending[0]
+        with request_context(request_id), messages, st.spinner(tr('checking_the_data')):
+            try:
+                turn = resolve_turn(redact_question(question, api_key), store, areas, history, locale, cloud, provider)
+            except Exception as exc:
+                event("assistant", "failed", category=type(exc).__name__)
+                pending.popleft()
+                st.error(tr("chat_analysis_failed"))
+            else:
+                with stage("session_commit"):
+                    history.append(turn)
+                    pending.popleft()
+    with request_context(request_id), stage("chat_render"), messages:
         for turn in history:
             prompt, result, _, fingerprint, _ = turn[:5]
             with st.chat_message("user"):
@@ -174,8 +207,10 @@ def assistant_panel(store, map_codes, *, expert=False):
                             "validated_parameters", "disagreements", "independent_verification", "data_sources"
                         )}, expanded=False)
     if history and len(history[-1]) == 6:
-        st.download_button(tr("download_analysis"), json.dumps(history[-1][5], ensure_ascii=False, indent=2),
-                           file_name="lyon-gis-analysis.json", mime="application/json", key="analysis_report")
+        with request_context(request_id), stage("download_render"):
+            st.download_button(tr("download_analysis"), json.dumps(history[-1][5], ensure_ascii=False, indent=2),
+                               file_name="lyon-gis-analysis.json", mime="application/json", key="analysis_report",
+                               on_click="ignore")
 
 
 def indicator_store(weights=None):

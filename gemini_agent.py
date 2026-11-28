@@ -1,6 +1,7 @@
 """Gemini proposes and composes; local tools produce and retain all evidence."""
 from dataclasses import asdict, dataclass
 from http.client import HTTPException, HTTPSConnection, RemoteDisconnected
+from io import BytesIO
 import json
 import logging
 import math
@@ -22,6 +23,7 @@ from analytical_tools import Executor, declarations
 from assistant import (Answer, Fact, DEFAULT_GEMINI_MODEL, GEMINI_MODELS, GeminiLimit, NoRedirect, StrictModel,
                        format_value, localized, mentioned_transport_modes, normalize)
 from data_catalog import DATA
+from provider_io import GEMINI_CALLS, ProviderBusy, ProviderDeadline
 from typing import Literal, Annotated
 
 LOG = logging.getLogger(__name__)
@@ -196,6 +198,11 @@ class TimedHTTPS(HTTPSHandler):
 
 
 def request_turn(model, key, payload, timeout, *, connect_timeout=5, observer=None):
+    return GEMINI_CALLS.run(timeout, lambda: _request_turn(
+        model, key, payload, timeout, connect_timeout=connect_timeout, observer=observer))
+
+
+def _request_turn(model, key, payload, timeout, *, connect_timeout, observer):
     request = Request(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                       data=json.dumps(payload, allow_nan=False).encode(),
                       headers={"x-goog-api-key": key, "Content-Type": "application/json"})
@@ -236,7 +243,18 @@ def request_turn(model, key, payload, timeout, *, connect_timeout=5, observer=No
         return result
     except HTTPError as exc:
         phase["http_status"] = exc.code
-        raise
+        # Capture error diagnostics inside the same deadline as the request.
+        # Callers receive an in-memory stream instead of a live socket.
+        body = b""
+        try:
+            if handler.connection_socket is not None:
+                handler.connection_socket.settimeout(handler.remaining())
+            body = exc.read(8193)
+        except (OSError, HTTPException):
+            pass
+        finally:
+            exc.close()
+        raise HTTPError(exc.url, exc.code, "", exc.headers, BytesIO(body)) from None
     except (TimeoutError, URLError) as exc:
         if isinstance(getattr(exc, "reason", exc), TimeoutError):
             raise GeminiTimeout(phase["stage"]) from None
@@ -260,6 +278,8 @@ class RetryBudget:
                 raise GeminiTimeout("total agent budget")
             try:
                 return transport(model, key, payload, min(self.timing.response, remaining))
+            except ProviderDeadline:
+                raise
             except (HTTPError, URLError, TimeoutError, ConnectionError, RemoteDisconnected) as exc:
                 reason = getattr(exc, "reason", exc)
                 transient = (exc.code in {408, 429, 500, 502, 503, 504} if isinstance(exc, HTTPError)
@@ -359,6 +379,8 @@ def provider_reason(exc, budget, language):
         return f"HTTP {status} · {category}{suffix} · {localized(language, french, english)}"
     if isinstance(exc, GeminiTimeout):
         return localized(language, f"Délai Gemini dépassé ({exc.stage}).", f"Gemini timed out during {exc.stage}.")
+    if isinstance(exc, ProviderBusy):
+        return localized(language, "Capacité Gemini temporairement atteinte.", "Gemini capacity temporarily reached.")
     if isinstance(exc, GeminiLimit):
         return localized(language, "Limite locale Gemini atteinte.", "Local Gemini rate limit reached.")
     reason = getattr(exc, "reason", exc)
