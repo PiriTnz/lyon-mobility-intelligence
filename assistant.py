@@ -123,6 +123,21 @@ def normalize(text):
     return " ".join(re.findall(r"[a-z0-9]+", "".join(
         ch for ch in decomposed if not unicodedata.combining(ch)).casefold()))
 
+
+TRANSPORT_MODE_WORDS = {
+    "tram": r"trams?|tramways?",
+    "metro": r"metros?|subways?",
+    "bus": r"bus(?:es|ses)?|autobus",
+    "funicular": r"funiculars?|funiculaires?",
+}
+
+
+def mentioned_transport_modes(normalized_question):
+    """Return the distinct canonical modes named in a normalized question."""
+    return tuple(mode for mode, words in TRANSPORT_MODE_WORDS.items()
+                 if re.search(rf"\b(?:{words})\b", normalized_question))
+
+
 BUS_SOURCE = "processed/stops.geojson + processed/bus.geojson + processed/tram.geojson + processed/metro_funicular.geojson"
 BUS_FILES = ("stops", "bus", "tram", "metro_funicular")
 STOP_WORD = r"(?:stop(?:\s+points?)?s?|stations?|arrets?|points? d arrets?)"

@@ -7,6 +7,10 @@ fileWatcherType = "none"
 [browser]
 gatherUsageStats = false
 
+[secrets]
+# The app reads Gemini files without letting Streamlit overwrite environment values.
+files = []
+
 [theme]
 base = "light"
 primaryColor = "#087d74"

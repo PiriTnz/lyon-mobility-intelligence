@@ -13,7 +13,7 @@ from shapely.geometry import Point, shape
 from shapely.ops import transform, unary_union
 from shapely.prepared import prep
 
-from assistant import normalize
+from assistant import mentioned_transport_modes, normalize
 from data_catalog import DATA, ROOT, file_version, stop_identity_digest
 from spatial import forward
 
@@ -128,10 +128,10 @@ def interpret(question, selected=(), previous=()):
         return "unsupported", Plan("ranking")
     if re.search(r"\b(?:compare|comparer|versus)\b", text) and len(areas) < 2:
         return "unsupported", Plan("comparison")
-    modes = [mode for mode in ("bus", "tram", "metro", "funicular", "funiculaire") if re.search(rf"\b{mode}\b", text)]
+    modes = mentioned_transport_modes(text)
     if len(modes) > 1:
         return "unsupported", Plan("unsupported")
-    mode = "funicular" if modes == ["funiculaire"] else modes[0] if modes else "all"
+    mode = modes[0] if modes else "all"
     if re.search(r"\b(?:coverage|couverture|covered land)\b", text) and radius and radius[1] in {"300", "500"}:
         if re.search(r"\b(?:add|adding|ajouter|scenario|hypothetical)\b", text):
             return "unsupported", Plan("scenario")

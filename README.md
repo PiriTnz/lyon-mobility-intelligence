@@ -29,7 +29,9 @@ TCL_PYTHON=.venv/bin/python ./scripts/run-local.sh
 
 Open [http://127.0.0.1:8501](http://127.0.0.1:8501). Press **Ctrl+C** in the launch terminal to stop Streamlit. **Vue simple** opens with the priority map and deterministic French explanations. **Mode expert** includes GIS layers, quality reports, IRIS comparisons, and byte-for-byte exports. The map uses a bundled component without external tiles. Select a file under **Exports** to load it on demand.
 
-Docker and Ollama are optional. The standard launcher uses the deterministic assistant and does not start either service. To use an already running Ollama instance deliberately, launch with `TCL_ENABLE_OLLAMA=1 TCL_PYTHON=.venv/bin/python ./scripts/run-local.sh`, then select the Ollama checkbox when asking a question. Stop an Ollama model independently with `ollama stop llama3.2:3b`.
+Local Gemini reads `GEMINI_API_KEY` and optional `GEMINI_MODEL` in this order per setting: process environment, project `.streamlit/secrets.toml`, project `.env.local`, project `.env`, and the standard user Streamlit secrets file. TOML accepts root keys or a `[gemini]` table. A blank environment key explicitly disables Gemini. The credential files are ignored by Git and excluded from the deployment archive. The app reads them directly to preserve environment precedence. Run `python scripts/verify-gemini.py --consensus` for the minimal authenticated request and Lyon 7 consensus check.
+
+Local disagreement review uses an existing loopback Ollama service and runs `llama3.2:1b` followed by `phi3:mini`. Set `TCL_ENABLE_OLLAMA_REVIEW=0` to skip it. Render uses the service environment, marks local reviewers as skipped on disputes, and keeps deterministic GIS verification active.
 
 The header’s **Sources & Data Licenses** control opens the source credits in a scrollable overlay. It follows the active language in both dashboard modes and uses the links, providers, and dates from `DATA_SOURCES.md`.
 
@@ -40,11 +42,11 @@ The header’s **Sources & Data Licenses** control opens the source credits in a
 3. For deterministic answers, leave `GEMINI_API_KEY` unset. To enable Gemini, add `GEMINI_API_KEY` in the Render service's **Environment** settings using a key from a Google AI Studio project on the Free tier. Keep billing disabled on that Google project. The default is `gemini-3.1-flash-lite`. If Google returns HTTP 404 for that model, check your project’s available models in Google AI Studio. The optional `GEMINI_MODEL` override accepts `gemini-3.1-flash-lite`, `gemini-3.5-flash-lite`, or `gemini-2.5-flash-lite` where the project still has access. Local Streamlit uses the same two environment variables.
 4. Open the HTTPS URL and check **Simple mode**, **Expert mode**, a GIS overlay, a validated download, and the assistant. In **🤖 Assistant IA**, at the top of either dashboard mode, select an IRIS and ask « Quelle est la couverture à 500 m ? », then « Et à 300 m ? ». Select two IRIS and ask « Compare les IRIS ». The chat automatically starts with the IRIS selected on the map. The response displays its backend and citations.
 
-The AI Assistant uses Gemini structured function calls to choose from a read-only registry, run local analyses, inspect evidence, and compose a grounded explanation. Its optional tools include dataset inspection, validated tabular and spatial operations, mathematical formulations, graph analysis and constrained coverage optimization. Gemini receives the current question, limited conversation context and bounded analytical outputs. Credentials are read from the server environment. Without Gemini, the established deterministic assistant remains available and carries a deterministic mode label. See [Analytical Agent](ANALYTICAL_AGENT.md) for the catalog, limits and verification commands.
+The assistant requests three isolated Gemini plans using zero-shot, one-shot and few-shot prompts. It compares normalized scopes, modes, filters, datasets, aggregations, units and operations. The independent source solver validates the original question. On conflicts, blind source verification can resolve the dispute, and optional localhost Ollama reviewers can flag interpretation issues without changing numerical results. If source verification cannot resolve an in-scope dispute, the answer is withheld. The assistant reuses the deterministic path for supported queries when Gemini is absent. Expert Mode shows the method and evidence. Both modes offer a JSON report with timings and a canonical SHA-256 hash. See [the consensus implementation](consensus.py).
 
 ### Gemini production check
 
-In Render’s service **Environment** settings, keep `TCL_MODE=cloud` and set `GEMINI_API_KEY` from a Google project on the Free tier. Deploy the latest commit and check the commit in the Render deploy event. In the public assistant, turn on Gemini, ask “What is the overall coverage at 500 m?”, and confirm **Gemini + analytical tools**, the executed-tool trace, and the expected numerical result. A deterministic result confirms the GIS calculation only. Render logs record categories and HTTP status codes without the key, provider payloads or question text.
+In Render’s service **Environment** settings, keep `TCL_MODE=cloud` and set `GEMINI_API_KEY` from a Google project on the Free tier. Deploy the latest commit and check the commit in the Render deploy event. In the public assistant, turn on Gemini, ask “Combien y a-t-il de points d’arrêt de tramway dans le 7ᵉ arrondissement de Lyon ?”, and confirm **Consensus Gemini · calcul GIS vérifié**, mode tram, scope 69387 and **25 stop points**. Download the JSON to see all three plan outcomes. A deterministic result confirms the GIS calculation only. Render logs record categories and HTTP status codes without the key, provider payloads or question text.
 
 - Missing key leaves Gemini disabled and shows the server configuration message.
 - Authentication rejection indicates an invalid key or missing project access.
@@ -91,6 +93,7 @@ Phase 2 validates the original join against Lambert-93, compares the two IRIS bo
 
 ```sh
 python tests/check_dashboard.py
+python tests/check_consensus.py
 python tests/check_bilingual_assistant.py
 node tests/check_map.mjs
 ```
@@ -100,3 +103,8 @@ The Streamlit checks exercise every view, compare the dashboard data with the va
 ## Indice exploratoire
 
 Le modèle mathématique, les règles PMR et les scénarios figurent dans [DECISION_METHOD.md](DECISION_METHOD.md). Essayez « Couverture à 500 m et densité de 690030000 ? » dans l’assistant pour voir les deux mesures et leurs sources.
+
+
+### Consensus report and limits
+
+The report stores the submitted question, validated plan fields and factual evidence. It excludes provider reasoning traces, raw responses and server credentials. The digest is SHA-256 of UTF-8 JSON sorted by keys, with compact separators, excluding the sha256 field itself. Requests are bounded by the existing Gemini question quota and shared timeout and retry budget. A successful query normally needs three provider calls. Ollama reviews are sequential, limited to 128 output tokens each, and available only in local mode. Model agreement does not authorize a query or any numeric result. Independent verification covers a defined subset of operations, and the solvers share the validated source snapshot.

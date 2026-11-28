@@ -1,4 +1,5 @@
 """French default dashboard for decision support and evidence exploration."""
+import json
 import os
 import re
 from collections import deque
@@ -9,12 +10,11 @@ import plotly.express as px
 import streamlit as st
 from streamlit.components.v1 import declare_component
 
-from assistant import DEFAULT_GEMINI_MODEL, FactStore, GeminiBudget, MODEL, answer, display_fact, follow_up, identify, ollama_plan
+from assistant import FactStore, GeminiBudget, display_fact, follow_up, identify
 from decision import Weights, diagnose, rank_uncertainty
-from gemini_agent import call_agent, prior_context, provider_reason
+from gemini_agent import gemini_settings, prior_context
 from graph_explorer import graph_explorer, show_trace
-from urllib.error import URLError
-from verification import clean_solve, recompute, verify_answer
+from consensus import redact_question, run_analysis
 from map_data import map_extent, map_layer
 from translations import choose, language, map_strings, remember, tr
 
@@ -71,30 +71,18 @@ def gemini_budget():
     return GeminiBudget()
 
 
-def assistant_planner(cloud):
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if cloud or api_key:
-        if not api_key:
+def assistant_provider(cloud, api_key, model):
+    if not api_key:
+        if cloud:
             st.caption(tr('deterministic_mode_gemini_is_not_configured_on'))
-        elif remember(st.checkbox, tr('use_gemini'), "use_gemini", True):
-            st.caption(tr("gemini_ready"))
-            requests = st.session_state.setdefault("gemini_requests", deque())
-            budget = gemini_budget()
-
-            def plan(question, store, selected, history, locale):
-                try:
-                    return call_agent(question, store, selected, history, locale, api_key,
-                                      os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL,
-                                      requests, budget), None
-                except (URLError, OSError, ValueError, TypeError, IndexError, KeyError) as exc:
-                    return None, provider_reason(exc, budget, locale)
-
-            return plan, "Gemini"
-        else:
-            st.caption(tr("gemini_off"))
-    elif not cloud and os.getenv("TCL_ENABLE_OLLAMA") == "1" and st.checkbox(f"{tr('use_ollama')} · {MODEL}"):
-        return ollama_plan, "Ollama"
-    return None, "déterministe"
+        return None
+    if not remember(st.checkbox, tr('use_gemini'), "use_gemini", True):
+        st.caption(tr("gemini_off"))
+        return None
+    st.caption(tr("gemini_ready"))
+    return {"key": api_key, "model": model,
+            "session_requests": st.session_state.setdefault("gemini_requests", deque()),
+            "budget": gemini_budget()}
 
 
 def show_answer(result, fingerprint):
@@ -125,7 +113,7 @@ def show_answer(result, fingerprint):
             st.code(f"{tr('evidence_fingerprint')} · {fingerprint}", language=None)
 
 
-def assistant_panel(store, map_codes):
+def assistant_panel(store, map_codes, *, expert=False):
     """Render the shared chat after the current map selection is known."""
     st.header(tr('ai_assistant'))
     st.caption(tr('ask_about_transit_stops_their_proximity_or'))
@@ -140,7 +128,9 @@ def assistant_panel(store, map_codes):
     selected = remember(st.multiselect, tr('reference_areas'), "gis_chat_areas", context,
                         options=list(labels), max_selections=8, placeholder=tr('select_areas_to_compare'))
     areas = [labels[label] for label in selected]
-    planner, planner_name = assistant_planner(os.getenv("TCL_MODE") == "cloud")
+    cloud = os.getenv("TCL_MODE") == "cloud" or bool(os.getenv("RENDER"))
+    api_key, model = gemini_settings()
+    provider = assistant_provider(cloud, api_key, model)
     history_key = "gis_conversation" if language() == "fr" else "gis_conversation_en"
     history = st.session_state.setdefault(history_key, deque(maxlen=6))
     if history and st.button(tr('new_conversation')):
@@ -151,6 +141,7 @@ def assistant_panel(store, map_codes):
     question = input_column.chat_input(tr('e_g_what_share_of_this_area'),
                                        max_chars=600, key="gis_chat_question")
     if question and question.strip():
+        question = redact_question(question, api_key)
         previous = history[-1][2] if history and history[-1][4] == areas else None
         codes = previous.codes if previous and not areas else areas
         if not any(char.isdigit() for char in question) and re.search(
@@ -162,30 +153,29 @@ def assistant_panel(store, map_codes):
         question_for_data = follow_up(question, previous)
         intent, _ = identify(question_for_data, codes, store, language())
         with messages, st.spinner(tr('checking_the_data')):
-            prior_areas = prior_context(history)
-            independent = clean_solve(question, areas, prior_areas) if planner_name != "Ollama" else None
-            result, failure = (planner(question, store, areas, history, language())
-                               if planner_name == "Gemini" else (None, None))
-            if result is None and independent and independent.status == "ok":
-                try:
-                    result = recompute(store, independent.plan, language()).model_copy(
-                        update={"backend": "deterministic" if language() == "en" else "déterministe"})
-                except (OSError, ValueError, TimeoutError):
-                    pass
-            if result is not None and independent:
-                result = verify_answer(question, store, areas, prior_areas, independent, result, language())
-            if result is None:
-                result = answer(question_for_data, store, codes, planner=None if failure else planner,
-                                planner_name=planner_name, language=language())
-            if failure:
-                result = result.model_copy(update={"fallback_reason": failure})
-        history.append((question, result, intent or previous, store.fingerprint, areas.copy()))
+            report_scope = (history[-1][5].get("validated_parameters") or {}).get("scope") if history and len(history[-1]) == 6 else None
+            result, report = run_analysis(
+                question, store, areas, report_scope or prior_context(history), language(), cloud=cloud, provider=provider,
+                local_reviews=os.getenv("TCL_ENABLE_OLLAMA_REVIEW", "1") == "1",
+                fallback_question=question_for_data, fallback_selected=codes,
+            )
+        history.append((question, result, intent or previous, store.fingerprint, areas.copy(), report))
     with messages:
-        for prompt, result, _, fingerprint, _ in history:
+        for turn in history:
+            prompt, result, _, fingerprint, _ = turn[:5]
             with st.chat_message("user"):
                 st.text(prompt)
             with st.chat_message("assistant"):
                 show_answer(result, fingerprint)
+                if expert and len(turn) == 6:
+                    with st.expander(tr("analysis_method")):
+                        st.markdown(turn[5]["expert_explanation"])
+                        st.json({key: turn[5][key] for key in (
+                            "validated_parameters", "disagreements", "independent_verification", "data_sources"
+                        )}, expanded=False)
+    if history and len(history[-1]) == 6:
+        st.download_button(tr("download_analysis"), json.dumps(history[-1][5], ensure_ascii=False, indent=2),
+                           file_name="lyon-gis-analysis.json", mime="application/json", key="analysis_report")
 
 
 def indicator_store(weights=None):

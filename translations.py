@@ -4,6 +4,8 @@ import streamlit as st
 
 
 UI = {
+    "analysis_method": ("Méthode et validation de l’analyse", "Analysis method and verification"),
+    "download_analysis": ("Télécharger le rapport JSON", "Download JSON analysis report"),
     "verification_unsupported": ("Vérification non prise en charge", "Unsupported verification"),
     "verification_insufficient": ("Preuves insuffisantes", "Insufficient evidence"),
     "verification_solver": ("Analyste et solveurs", "Analyst and solvers"),
@@ -119,7 +121,7 @@ UI = {
     "current_rank_active_range_with_unknown_statuses": ("**Rang actif : {active}** · selon les statuts PMR inconnus : **{best} à {worst}** · sans poids PMR : **{without_pmr}**", "**Current rank: {active}** · range with unknown statuses: **{best} to {worst}** · without accessibility weighting: **{without_pmr}**"),
     "data_quality": ("Qualité des données", "Data quality"),
     "data_sources_and_licence": ("Sources et licence des données", "Sources & Data Licenses"),
-    "deterministic_fallback": ("Repli déterministe.", "Deterministic fallback."),
+    "deterministic_fallback": ("Les outils locaux ont pris le relais.", "The assistant switched to local tools."),
     "deterministic_mode_gemini_is_not_configured_on": ("Mode déterministe. Gemini n’est pas configuré sur ce serveur.", "Deterministic mode. Gemini is not configured on this server."),
     "download_scores_with_current_weights": ("Télécharger les indices avec les poids actifs", "Download scores with current weights"),
     "download_validated_data": ("Télécharger les données validées", "Download validated data"),

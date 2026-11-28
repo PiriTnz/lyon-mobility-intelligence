@@ -9,6 +9,7 @@ import unicodedata
 
 import numpy as np
 
+from assistant import mentioned_transport_modes
 from data_catalog import DATA, ROOT, file_version, stop_identity_digest
 
 NAMES = ("indicators", "stops", "bus", "tram", "rail", "iris")
@@ -93,12 +94,10 @@ def solve_blind(request, seconds=8):
                 areas = tuple(best)
         if not set(areas) <= ids | districts:
             return finish("unknown", datasets=used)
-        mode_words = {mode for mode in MODE_NAMES.values() if re.search(rf"\b{mode}\b", q)}
-        if "funiculaire" in q:
-            mode_words.add("funicular")
+        mode_words = mentioned_transport_modes(q)
         if len(mode_words) > 1:
             return finish("unsupported", datasets=used)
-        mode = next(iter(mode_words), "all")
+        mode = mode_words[0] if mode_words else "all"
         routes = tuple(dict.fromkeys("route:" + value.upper() for value in re.findall(r"\b(?:route|line|ligne) ([a-z]+\d+|[a-d])\b", q)))
         graph = bool(routes and re.search(r"\b(?:degree|degre|associations|neighbors|voisins|centrality)\b", q))
         if not areas and not graph and not re.search(r"\b(?:dataset|study area|perimetre|all iris)\b", q):

@@ -220,15 +220,20 @@ def compare(answer, independent):
             if path in versions and versions[path] != digest:
                 return [f"dataset version changed: {path}"]
             versions[path] = digest
+    missing_sources = []
     for path, digest in independent.versions.items():
         if path == "phase2/iris_indicators.csv" and not independent.plan.areas and independent.plan.kind in {"count", "share"}:
             continue
-        if versions.get(path) != digest:
-            return [f"dataset version or dataset selection differs: {path}"]
+        if path not in versions:
+            missing_sources.append(path)
+        elif versions[path] != digest:
+            return [f"dataset version differs from independent sources: {path}"]
     try:
         cells = selected_cells(answer, independent)
     except (ValueError, KeyError, IndexError, TypeError) as exc:
         return [str(exc)]
+    if missing_sources:
+        return [f"required source missing from dataset selection: {path}" for path in missing_sources]
     if len(cells) != len(independent.values):
         return ["requested result dimensions differ"]
     issues = []

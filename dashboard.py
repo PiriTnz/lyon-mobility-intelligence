@@ -29,11 +29,11 @@ assistant_slot = st.container()
 map_codes = None
 
 
-def show_assistant(store, active_codes):
+def show_assistant(store, active_codes, *, expert=False):
     if active_codes is not None:
         st.session_state["dashboard_map_codes"] = active_codes
     with assistant_slot:
-        assistant_panel(store, st.session_state.get("dashboard_map_codes", []))
+        assistant_panel(store, st.session_state.get("dashboard_map_codes", []), expert=expert)
         st.divider()
 
 
@@ -273,4 +273,4 @@ if page == "Exports":
                                mime=mime, key=str(folder / filename))
 
 if (RESULTS / "iris_indicators.csv").is_file():
-    show_assistant(indicator_store(), map_codes)
+    show_assistant(indicator_store(), map_codes, expert=True)
