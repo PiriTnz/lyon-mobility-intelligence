@@ -9,7 +9,7 @@ import unicodedata
 
 import numpy as np
 
-from assistant import mentioned_transport_modes
+from assistant import mentioned_transport_modes, unsupported_stop_constraint
 from data_catalog import DATA, ROOT, file_version, geojson_properties, stop_identity_digest
 
 NAMES = ("indicators", "stops", "bus", "tram", "rail", "iris")
@@ -69,16 +69,20 @@ def solve_blind(request, seconds=8):
 
     used = {}
     q = text_key(request.question)
+    if unsupported_stop_constraint(q):
+        return finish("unsupported", reason="Unsupported mode or service filter")
     if re.search(r"\b(?:add|ajout\w*|travel time|temps de trajet|physical|wheelchair|accessible|pmr|near|within|highest|lowest|exactly|average|exclude|sauf|paris|marseille|lyon 1[0-9])\b", q):
         return finish("unsupported", reason="No distinct third method for this formulation or filter")
     try:
         indicators = read("indicators")
         ids = {row["iris_code"] for row in indicators}
-        districts = {row["insee"] for row in indicators}
+        districts = {row["insee"] for row in indicators} | {"69123"}
         areas = tuple(dict.fromkeys(re.findall(r"\b\d{9}\b", q)))
         arrondissement = re.findall(r"\blyon(?: s)? ([1-9])(?:st|nd|rd|th|er|e|eme)?\b|\b([1-9])(?:st|nd|rd|th|er|e|eme)? arrondissement (?:of|de) lyon\b", q)
         if not areas and arrondissement:
             areas = tuple(dict.fromkeys("6938" + (a or b) for a, b in arrondissement))
+        if not areas and re.search(r"\b(?:city of lyon|commune de lyon|ville de lyon|lyon city|69123)\b|\b(?:in|dans|a) lyon$", q):
+            areas = ("69123",)
         if not areas and re.search(r"\b(?:first two|deux premier\w*|those two|their)\b", q):
             areas = (request.previous or request.selected)[:2]
         if not areas and re.search(r"\b(?:this iris|selected area|cet iris|selectionne)\b", q):
@@ -109,7 +113,9 @@ def solve_blind(request, seconds=8):
         radius = re.search(r"\b(\d{1,4})\s*(?:m|meters?|metres?)\b", q)
         coverage = radius and re.search(r"\b(?:coverage|couverture|covered land)\b", q)
         density = re.search(r"\b(?:density|densite|per km2|par km2)\b", q)
-        groups = [set(row["iris_code"] for row in indicators if scope in (row["iris_code"], row["insee"]))
+        city_districts = {str(code) for code in range(69381, 69390)}
+        groups = [set(row["iris_code"] for row in indicators if scope in (row["iris_code"], row["insee"])
+                      or scope == "69123" and row["insee"] in city_districts)
                   if scope else ids for scope in areas or (None,)]
         values, identities = [], {}
         if coverage and re.search(r"\b(?:optim\w*|maximi\w*)\b", q):

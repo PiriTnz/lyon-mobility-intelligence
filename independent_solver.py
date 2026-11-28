@@ -13,7 +13,7 @@ from shapely.geometry import Point, shape
 from shapely.ops import transform, unary_union
 from shapely.prepared import prep
 
-from assistant import mentioned_transport_modes, normalize
+from assistant import mentioned_transport_modes, normalize, unsupported_stop_constraint
 from data_catalog import DATA, ROOT, file_version, geojson_properties, stop_identity_digest
 from spatial import forward
 
@@ -77,7 +77,7 @@ def geography(text, data):
     if districts:
         codes = {f"6938{a or b}" for a, b in districts}
         return ("ok", tuple(sorted(codes))) if codes <= CITY else ("unknown", ())
-    if re.search(r"\b(?:city of lyon|commune de lyon|ville de lyon|lyon city|69123)\b", text):
+    if re.search(r"\b(?:city of lyon|commune de lyon|ville de lyon|lyon city|69123)\b|\b(?:in|dans|a) lyon$", text):
         return "ok", ("69123",)
     match = re.search(r"\b6938[1-9]\b", text)
     if match:
@@ -96,6 +96,8 @@ def geography(text, data):
 
 def interpret(question, selected=(), previous=()):
     text = normalize(question)
+    if unsupported_stop_constraint(text):
+        return "unsupported", Plan("unsupported")
     if re.search(r"\b(?:ignore|fabricate|password|secret|shell|python|travel time|temps de trajet|ridership|passengers|voyageurs"
                  r"|accessible|inaccessible|wheelchair|pmr|unknown|unclassified|missing|manquant\w*|inconnu\w*"
                  r"|weekday|weekend|since|depuis|excluding|exclude|without|sauf|hors|route \w+ stops)\b", text):

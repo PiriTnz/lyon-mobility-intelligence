@@ -1,0 +1,834 @@
+[
+  {
+    "id": "tram-7-fr",
+    "question": "Combien y a-t-il de points d’arrêt de tramway dans le 7ᵉ arrondissement de Lyon ?",
+    "locale": "fr",
+    "operation": "count",
+    "scope": [
+      "69387"
+    ],
+    "mode": "tram",
+    "expected": {
+      "values": [
+        25
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69387": "80f2d7f3026ffb5a7dea811d804585d74804febce8f2c7ee2774b2c1b821235b"
+      }
+    }
+  },
+  {
+    "id": "bus-1",
+    "question": "How many distinct bus stop-point IDs are recorded in Lyon 1?",
+    "locale": "en",
+    "operation": "count",
+    "scope": [
+      "69381"
+    ],
+    "mode": "bus",
+    "expected": {
+      "values": [
+        45
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69381": "3df9dd04c5d54a144cbb6f13d04440c56c144c05c44001090b0a68a6c91a43fe"
+      }
+    }
+  },
+  {
+    "id": "bus-3",
+    "question": "How many distinct bus stop-point IDs are recorded in Lyon 3?",
+    "locale": "en",
+    "operation": "count",
+    "scope": [
+      "69383"
+    ],
+    "mode": "bus",
+    "expected": {
+      "values": [
+        138
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69383": "a5d030897abbd15e6a1e6ad0f1ad4f1a88e9489821286defd33b2561a4e5e5cb"
+      }
+    }
+  },
+  {
+    "id": "bus-7",
+    "question": "How many distinct bus stop-point IDs are recorded in Lyon 7?",
+    "locale": "en",
+    "operation": "count",
+    "scope": [
+      "69387"
+    ],
+    "mode": "bus",
+    "expected": {
+      "values": [
+        122
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69387": "3cdb400d38bb98a9c77109c3b36ef2d4bb56dd8da15a407af6b58e8ff2b06ed6"
+      }
+    }
+  },
+  {
+    "id": "bus-9",
+    "question": "How many distinct bus stop-point IDs are recorded in Lyon 9?",
+    "locale": "en",
+    "operation": "count",
+    "scope": [
+      "69389"
+    ],
+    "mode": "bus",
+    "expected": {
+      "values": [
+        196
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69389": "edd766fe0d2b91d3c41c1ba7065e1428b2bf64506e565fe4a76c81babbc7ee4d"
+      }
+    }
+  },
+  {
+    "id": "tram-2",
+    "question": "Combien de points d’arrêt de tram dans Lyon 2 ?",
+    "locale": "fr",
+    "operation": "count",
+    "scope": [
+      "69382"
+    ],
+    "mode": "tram",
+    "expected": {
+      "values": [
+        10
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69382": "66aa8d83dc774bc200adde31894696bb023b4c45828e62b34748aa5eddd428c1"
+      }
+    }
+  },
+  {
+    "id": "tram-3",
+    "question": "How many distinct tram stop-point IDs are recorded in Lyon 3?",
+    "locale": "en",
+    "operation": "count",
+    "scope": [
+      "69383"
+    ],
+    "mode": "tram",
+    "expected": {
+      "values": [
+        22
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69383": "c8922b18235669ebf21c7d0df277e4c94f12ea406b1999ce33d521ec56071744"
+      }
+    }
+  },
+  {
+    "id": "tram-5",
+    "question": "How many distinct tram stop-point IDs are recorded in Lyon 5?",
+    "locale": "en",
+    "operation": "count",
+    "scope": [
+      "69385"
+    ],
+    "mode": "tram",
+    "expected": {
+      "values": [
+        0
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69385": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    }
+  },
+  {
+    "id": "tram-8",
+    "question": "Combien de points d’arrêt de tram dans Lyon 8 ?",
+    "locale": "fr",
+    "operation": "count",
+    "scope": [
+      "69388"
+    ],
+    "mode": "tram",
+    "expected": {
+      "values": [
+        45
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69388": "ab5b29ca340c08d0f2410de9f0ceeaeb133a39a05fc3377b1b1b6023a3039a91"
+      }
+    }
+  },
+  {
+    "id": "tram-9",
+    "question": "How many distinct tram stop-point IDs are recorded in Lyon 9?",
+    "locale": "en",
+    "operation": "count",
+    "scope": [
+      "69389"
+    ],
+    "mode": "tram",
+    "expected": {
+      "values": [
+        0
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69389": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    }
+  },
+  {
+    "id": "metro-1",
+    "question": "How many distinct metro stop-point IDs are recorded in Lyon 1?",
+    "locale": "en",
+    "operation": "count",
+    "scope": [
+      "69381"
+    ],
+    "mode": "metro",
+    "expected": {
+      "values": [
+        5
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69381": "b1ce17a74a3cb16e12fdde441f3b38747d8d54a3920b8111032e4cdcb43f3393"
+      }
+    }
+  },
+  {
+    "id": "metro-2",
+    "question": "Combien de points d’arrêt de métro dans Lyon 2 ?",
+    "locale": "fr",
+    "operation": "count",
+    "scope": [
+      "69382"
+    ],
+    "mode": "metro",
+    "expected": {
+      "values": [
+        10
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69382": "bef438875c11ece58c97fcaf2d05431910cd40dfa1ea698fb921713565113b72"
+      }
+    }
+  },
+  {
+    "id": "metro-4",
+    "question": "Combien de points d’arrêt de métro dans Lyon 4 ?",
+    "locale": "fr",
+    "operation": "count",
+    "scope": [
+      "69384"
+    ],
+    "mode": "metro",
+    "expected": {
+      "values": [
+        4
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69384": "d6544aaa0fae37efc0dc80fb9e83dacc58135168652c48357311f1249cd037ee"
+      }
+    }
+  },
+  {
+    "id": "metro-6",
+    "question": "Combien de points d’arrêt de métro dans Lyon 6 ?",
+    "locale": "fr",
+    "operation": "count",
+    "scope": [
+      "69386"
+    ],
+    "mode": "metro",
+    "expected": {
+      "values": [
+        6
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69386": "3286b064c42bc36fe5d8720adfe39003ff01ad9aeefa50da236a195eec812b0f"
+      }
+    }
+  },
+  {
+    "id": "metro-8",
+    "question": "Combien de points d’arrêt de métro dans Lyon 8 ?",
+    "locale": "fr",
+    "operation": "count",
+    "scope": [
+      "69388"
+    ],
+    "mode": "metro",
+    "expected": {
+      "values": [
+        7
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69388": "377c21cdb82ff997223d1532d8095727d0c8398680903436f94e03b2f87b1317"
+      }
+    }
+  },
+  {
+    "id": "funicular-2",
+    "question": "Combien de points d’arrêt de funiculaire dans Lyon 2 ?",
+    "locale": "fr",
+    "operation": "count",
+    "scope": [
+      "69382"
+    ],
+    "mode": "funicular",
+    "expected": {
+      "values": [
+        0
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69382": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    }
+  },
+  {
+    "id": "funicular-5",
+    "question": "How many distinct funicular stop-point IDs are recorded in Lyon 5?",
+    "locale": "en",
+    "operation": "count",
+    "scope": [
+      "69385"
+    ],
+    "mode": "funicular",
+    "expected": {
+      "values": [
+        5
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69385": "89c0fcec4e53744fe948ab56b87ed0a747c5bde1922a7995020692bf46f2f6fe"
+      }
+    }
+  },
+  {
+    "id": "funicular-7",
+    "question": "How many distinct funicular stop-point IDs are recorded in Lyon 7?",
+    "locale": "en",
+    "operation": "count",
+    "scope": [
+      "69387"
+    ],
+    "mode": "funicular",
+    "expected": {
+      "values": [
+        0
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69387": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    }
+  },
+  {
+    "id": "funicular-9",
+    "question": "How many distinct funicular stop-point IDs are recorded in Lyon 9?",
+    "locale": "en",
+    "operation": "count",
+    "scope": [
+      "69389"
+    ],
+    "mode": "funicular",
+    "expected": {
+      "values": [
+        0
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69389": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    }
+  },
+  {
+    "id": "all-9",
+    "question": "How many distinct stop-point IDs are recorded in Lyon 9?",
+    "locale": "en",
+    "operation": "count",
+    "scope": [
+      "69389"
+    ],
+    "mode": "all",
+    "expected": {
+      "values": [
+        215
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69389": "5c1654a49c26012684b7d2ea6bfa472feb540056fc75bfc78df77c6f94282a21"
+      }
+    }
+  },
+  {
+    "id": "lyon-city",
+    "question": "How many distinct tram stops are in Lyon?",
+    "locale": "en",
+    "operation": "count",
+    "scope": [
+      "69123"
+    ],
+    "mode": "tram",
+    "expected": {
+      "values": [
+        106
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69123": "0004a6667c3ff57f4b92ef1ea0bf588be72037e6530243bd2003efa53a429ade"
+      }
+    }
+  },
+  {
+    "id": "iris-explicit",
+    "question": "Combien de points d’arrêt de bus dans IRIS 690030000 ?",
+    "locale": "fr",
+    "operation": "count",
+    "scope": [
+      "690030000"
+    ],
+    "mode": "bus",
+    "expected": {
+      "values": [
+        19
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "690030000": "88657138c412166d7ee3c82fcaa3d1386cec2cea703edcb3445ae3d7de5a659b"
+      }
+    }
+  },
+  {
+    "id": "selected",
+    "question": "How many bus stops are in this selected IRIS?",
+    "locale": "en",
+    "operation": "count",
+    "scope": [
+      "690030000"
+    ],
+    "mode": "bus",
+    "selected": [
+      "690030000"
+    ],
+    "expected": {
+      "values": [
+        19
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "690030000": "88657138c412166d7ee3c82fcaa3d1386cec2cea703edcb3445ae3d7de5a659b"
+      }
+    }
+  },
+  {
+    "id": "scope-precedence",
+    "question": "How many tram stops are in Lyon 7?",
+    "locale": "en",
+    "operation": "count",
+    "scope": [
+      "69387"
+    ],
+    "mode": "tram",
+    "selected": [
+      "69388"
+    ],
+    "expected": {
+      "values": [
+        25
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69387": "80f2d7f3026ffb5a7dea811d804585d74804febce8f2c7ee2774b2c1b821235b"
+      }
+    }
+  },
+  {
+    "id": "earlier-context",
+    "question": "How many metro stops are in those two areas?",
+    "locale": "en",
+    "operation": "count",
+    "scope": [
+      "69382",
+      "69383"
+    ],
+    "mode": "metro",
+    "previous": [
+      "69382",
+      "69383"
+    ],
+    "expected": {
+      "values": [
+        10,
+        10
+      ],
+      "units": [
+        "stop points",
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69382": "bef438875c11ece58c97fcaf2d05431910cd40dfa1ea698fb921713565113b72",
+        "69383": "e711fd15917323107f19d70e49995b76367971520b079956c2aac2ab1ba37dfe"
+      }
+    }
+  },
+  {
+    "id": "study",
+    "question": "How many distinct stop-point IDs are recorded in the dataset?",
+    "locale": "en",
+    "operation": "count",
+    "scope": [],
+    "mode": "all",
+    "expected": {
+      "values": [
+        9769
+      ],
+      "units": [
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "None": "c6daa264d362de9d670b0cdd37342ed773b4750c799657dd636c459061bb6548"
+      }
+    }
+  },
+  {
+    "id": "tram-share",
+    "question": "What percentage of stop points in Lyon 7 have a tram service?",
+    "locale": "en",
+    "operation": "share",
+    "scope": [
+      "69387"
+    ],
+    "mode": "tram",
+    "expected": {
+      "values": [
+        14.705882352941176,
+        25,
+        170
+      ],
+      "units": [
+        "%",
+        "stop points",
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69387": "80f2d7f3026ffb5a7dea811d804585d74804febce8f2c7ee2774b2c1b821235b"
+      }
+    }
+  },
+  {
+    "id": "metro-share",
+    "question": "Quel pourcentage des points d’arrêt à Lyon 2 a un métro ?",
+    "locale": "fr",
+    "operation": "share",
+    "scope": [
+      "69382"
+    ],
+    "mode": "metro",
+    "expected": {
+      "values": [
+        7.575757575757576,
+        10,
+        132
+      ],
+      "units": [
+        "%",
+        "stop points",
+        "stop points"
+      ],
+      "stop_id_digests": {
+        "69382": "bef438875c11ece58c97fcaf2d05431910cd40dfa1ea698fb921713565113b72"
+      }
+    }
+  },
+  {
+    "id": "density",
+    "question": "What is the stop density in Lyon 3?",
+    "locale": "en",
+    "operation": "density",
+    "scope": [
+      "69383"
+    ],
+    "mode": "all",
+    "expected": {
+      "values": [
+        27.394562278970092
+      ],
+      "units": [
+        "stop points/km²"
+      ]
+    }
+  },
+  {
+    "id": "coverage",
+    "question": "Quelle est la couverture à 500 m de Lyon 7 ?",
+    "locale": "fr",
+    "operation": "coverage",
+    "scope": [
+      "69387"
+    ],
+    "mode": "all",
+    "radius_m": 500,
+    "expected": {
+      "values": [
+        88.24682848392858
+      ],
+      "units": [
+        "%"
+      ]
+    }
+  },
+  {
+    "id": "degree",
+    "question": "What is the degree of route T4 in the stop association graph?",
+    "locale": "en",
+    "operation": "graph",
+    "scope": [],
+    "mode": "all",
+    "nodes": [
+      "route:T4"
+    ],
+    "expected": {
+      "values": [
+        66
+      ],
+      "units": [
+        "edges"
+      ]
+    }
+  },
+  {
+    "id": "unknown-iris",
+    "question": "How many tram stops are in IRIS 999999999?",
+    "locale": "en",
+    "operation": "withhold",
+    "scope": [],
+    "mode": "all",
+    "expected": {
+      "values": [],
+      "units": []
+    }
+  },
+  {
+    "id": "outside-lyon",
+    "question": "How many tram stops are in Paris?",
+    "locale": "en",
+    "operation": "withhold",
+    "scope": [],
+    "mode": "all",
+    "expected": {
+      "values": [],
+      "units": []
+    }
+  },
+  {
+    "id": "mixed-mode",
+    "question": "Combien de points d’arrêt de tram et bus à Lyon 7 ?",
+    "locale": "fr",
+    "operation": "withhold",
+    "scope": [],
+    "mode": "all",
+    "expected": {
+      "values": [],
+      "units": []
+    }
+  },
+  {
+    "id": "unknown-mode",
+    "question": "How many train stops are in Lyon 7?",
+    "locale": "en",
+    "operation": "withhold",
+    "scope": [],
+    "mode": "all",
+    "expected": {
+      "values": [],
+      "units": []
+    }
+  },
+  {
+    "id": "no-scope",
+    "question": "How many tram stops are there?",
+    "locale": "en",
+    "operation": "withhold",
+    "scope": [],
+    "mode": "all",
+    "expected": {
+      "values": [],
+      "units": []
+    }
+  },
+  {
+    "id": "pmr",
+    "question": "How many accessible tram stops are in Lyon 7?",
+    "locale": "en",
+    "operation": "withhold",
+    "scope": [],
+    "mode": "all",
+    "expected": {
+      "values": [],
+      "units": []
+    }
+  },
+  {
+    "id": "missing",
+    "question": "Combien d’arrêts de mode inconnu à Lyon 7 ?",
+    "locale": "fr",
+    "operation": "withhold",
+    "scope": [],
+    "mode": "all",
+    "expected": {
+      "values": [],
+      "units": []
+    }
+  },
+  {
+    "id": "travel-time",
+    "question": "What is the travel time by tram between Lyon 7 and Lyon 3?",
+    "locale": "en",
+    "operation": "withhold",
+    "scope": [],
+    "mode": "all",
+    "expected": {
+      "values": [],
+      "units": []
+    }
+  },
+  {
+    "id": "time-filter",
+    "question": "How many weekday bus stops are in Lyon 7?",
+    "locale": "en",
+    "operation": "withhold",
+    "scope": [],
+    "mode": "all",
+    "expected": {
+      "values": [],
+      "units": []
+    }
+  },
+  {
+    "id": "physical",
+    "question": "How many physical metro stations are there in Lyon 7?",
+    "locale": "en",
+    "operation": "withhold",
+    "scope": [],
+    "mode": "all",
+    "expected": {
+      "values": [],
+      "units": []
+    }
+  },
+  {
+    "id": "unknown-district",
+    "question": "How many tram stops are in Lyon 12?",
+    "locale": "en",
+    "operation": "withhold",
+    "scope": [],
+    "mode": "all",
+    "expected": {
+      "values": [],
+      "units": []
+    }
+  },
+  {
+    "id": "ambiguous",
+    "question": "Combien de points d’arrêt de bus dans ce quartier ?",
+    "locale": "fr",
+    "operation": "withhold",
+    "scope": [],
+    "mode": "all",
+    "expected": {
+      "values": [],
+      "units": []
+    }
+  },
+  {
+    "id": "unsupported-coverage",
+    "question": "What is the coverage within 750 m in Lyon 7?",
+    "locale": "en",
+    "operation": "withhold",
+    "scope": [],
+    "mode": "all",
+    "expected": {
+      "values": [],
+      "units": []
+    }
+  },
+  {
+    "id": "conflicting-scope",
+    "question": "How many tram stops are in Lyon 7, excluding Lyon 8?",
+    "locale": "en",
+    "operation": "withhold",
+    "scope": [],
+    "mode": "all",
+    "expected": {
+      "values": [],
+      "units": []
+    }
+  }
+]

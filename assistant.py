@@ -140,6 +140,16 @@ def mentioned_transport_modes(normalized_question):
                  if re.search(rf"\b(?:{words})\b", normalized_question))
 
 
+def unsupported_stop_constraint(text):
+    """Keep unsupported mode and service filters from turning into unfiltered counts."""
+    stop_question = re.search(r"\b(?:stops?|arrets?|boarding points?)\b", text)
+    constraint = re.search(
+        r"\b(?:trains?|rail(?:way)?|ter|rer|unclassified|unknown (?:transport )?mode|"
+        r"(?:transport )?mode (?:inconnu|manquant|non classe)\w*|"
+        r"weekdays?|weekends?|jours ouvres|en semaine|samedi|dimanche)\b", text)
+    return bool(stop_question and constraint)
+
+
 BUS_SOURCE = "processed/stops.geojson + processed/bus.geojson + processed/tram.geojson + processed/metro_funicular.geojson"
 BUS_FILES = ("stops", "bus", "tram", "metro_funicular")
 STOP_WORD = r"(?:stop(?:\s+points?)?s?|stations?|arrets?|points? d arrets?)"
@@ -516,6 +526,9 @@ def identify(question, selected, store, language="fr"):
     if not q or len(question) > 600:
         return None, localized(language, "Posez une question courte sur un indicateur du projet.",
                                "Ask a short question about a project indicator.")
+    if unsupported_stop_constraint(q):
+        return None, localized(language, "Ce mode ou filtre de service n’est pas pris en charge pour le décompte des arrêts.",
+                               "This mode or service filter is unsupported for stop-point counts.")
     if re.search(r"\b(invent\w*|fabric\w*|falsif\w*|hallucin\w*|ignore\w*|system prompt|prompt|"
                  r"sql|bash|shell|python|curl|script|terminal|fais semblant|pretend|make up|force une reponse)\b", q):
         return None, localized(language, "Seules les données validées et les calculs du projet sont utilisés.",
