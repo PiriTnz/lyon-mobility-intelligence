@@ -384,7 +384,10 @@ class Executor:
             keys = keys if isinstance(keys, tuple) else (keys,)
             cells = [dict(value=value, unit=("stop points" if spec.dataset == "stops" and (m.op == "count" or (m.op == "count_distinct" and m.column == "id")) else unit), calculation=m.op, column=m.column)
                      for m in spec.measures for value, unit in [measure(part, m)]]
-            rows.append({"group": [json_scalar(key) for key in keys], "metrics": cells})
+            row = {"group": [json_scalar(key) for key in keys], "metrics": cells}
+            if spec.dataset == "stops" and spec.group_by == ["indicators__insee"]:
+                row["stop_ids_sha256"] = stop_identity_digest(part.id)
+            rows.append(row)
         def key(row):
             value = row["metrics"][spec.sort_measure]["value"]
             return (value is None, (-(value or 0) if spec.descending else (value or 0)))

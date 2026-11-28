@@ -6,8 +6,8 @@ from time import monotonic
 
 from analytical_tools import Executor
 from assistant import Answer, localized
-from data_catalog import DATA, file_version
-from independent_solver import optimization, solve, spatial_stop_count
+from data_catalog import DATA, file_version, stop_identity_digest
+from independent_solver import CITY, optimization, solve, spatial_stop_count
 
 MAX_RETRIES = 2
 ABS_TOL = 1e-8
@@ -36,6 +36,12 @@ def table_args(kind, area, mode="all", radius=0):
 def optimize_args(plan):
     return {"area": plan.areas[0], "candidate_stop_ids": list(plan.candidates),
             "budget": plan.budget, "radius_m": plan.radius, "grid_m": plan.grid}
+
+
+def district_ranking_args(mode):
+    return {"dataset": "stops", "scope": ["69123"], "mode": mode, "join": "indicators",
+            "group_by": ["indicators__insee"], "measures": [{"op": "count_distinct", "column": "id"}],
+            "descending": True, "sort_measure": 0, "limit": len(CITY), "filters": []}
 
 
 def graph_args(plan):
@@ -116,7 +122,31 @@ def selected_cells(answer, independent):
                 return entry
         return None
 
-    if plan.kind in {"count", "coverage", "density"}:
+    if plan.kind == "rank_stops":
+        target = district_ranking_args(plan.mode)
+        if len(entries) != 1 or entries[0]["tool"] != "analyze_table":
+            raise ValueError("Missing Lyon district ranking evidence")
+        entry = entries[0]
+        args = entry["arguments"]
+        observed = {key: args[key] for key in target}
+        observed["measures"] = [{key: value for key, value in spec.items() if value is not None}
+                                for spec in args["measures"]]
+        if observed != target:
+            raise ValueError("District ranking scope, filter or calculation differs")
+        groups = {row["group"][0]: row for row in entry["rows"] if len(row["group"]) == 1}
+        if len(groups) != len(entry["rows"]) or not groups.keys() <= CITY:
+            raise ValueError("Invalid Lyon district grouping")
+        empty_digest = stop_identity_digest(())
+        for code in sorted(CITY):
+            row = groups.get(code)
+            digest = row["stop_ids_sha256"] if row else empty_digest
+            if digest != independent.detail[code]["matched_ids_sha256"]:
+                raise ValueError("District stop record identities differ")
+            if row:
+                use(row["metrics"][0])
+            else:
+                principal.append({"value": 0, "unit": "stop points", "ref": None})
+    elif plan.kind in {"count", "coverage", "density"}:
         for scope in plan.areas or (None,):
             expected = table_args(plan.kind, scope, plan.mode, plan.radius)
             entry = (count_entry(scope, plan.mode) if plan.kind == "count" else
@@ -187,7 +217,7 @@ def selected_cells(answer, independent):
             use(cell)
     if not shown or not set(shown) <= set(verifiable):
         raise ValueError("answer contains evidence outside the independent result")
-    if not all(cell["ref"] in shown for cell in principal):
+    if not all(cell["ref"] is None or cell["ref"] in shown for cell in principal):
         # For optimization, presenting only percent/polygon is acceptable after objective checks.
         if plan.kind != "optimize":
             raise ValueError("answer omits requested evidence")
@@ -248,7 +278,10 @@ def compare(answer, independent):
 def recompute(store, plan, language):
     from gemini_agent import Presentation, render
     executor = Executor(store)
-    if plan.kind in {"count", "density", "coverage"}:
+    if plan.kind == "rank_stops":
+        executor.run("analyze_table", district_ranking_args(plan.mode))
+        refs = ["e1"]
+    elif plan.kind in {"count", "density", "coverage"}:
         for area in plan.areas or (None,):
             executor.run("analyze_table", table_args(plan.kind, area, plan.mode, plan.radius))
         refs = [f"e{i}" for i in range(1, len(executor.evidence)+1)]

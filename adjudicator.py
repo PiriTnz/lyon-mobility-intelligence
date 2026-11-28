@@ -1,7 +1,7 @@
 """Evidence-gated third-solver adjudication, never a vote on numeric values."""
 from time import monotonic
 
-from assistant import localized
+from assistant import LYON_ARRONDISSEMENTS, localized
 
 
 def classify(issues):
@@ -30,7 +30,8 @@ def compare_blind(second, third, same):
     issues = [f"{key} differs between blind solvers" for key, value in expected.items() if third.get(key) != value]
     if any(third.get("datasets", {}).get(path) != digest for path, digest in second.versions.items()):
         issues.append("blind solver dataset version or provenance differs")
-    for area in plan.areas or (None,):
+    scopes = LYON_ARRONDISSEMENTS if plan.kind == "rank_stops" else plan.areas or (None,)
+    for area in scopes:
         expected_ids = second.detail.get(str(area), {}).get("matched_ids_sha256")
         record = third.get("records", {}).get(str(area), {})
         if expected_ids and record.get("sha256") != expected_ids:

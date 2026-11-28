@@ -13,7 +13,7 @@ from shapely.geometry import Point, shape
 from shapely.ops import transform, unary_union
 from shapely.prepared import prep
 
-from assistant import mentioned_transport_modes, normalize, unsupported_stop_constraint
+from assistant import lyon_district_stop_ranking, lyon_ranking_mode, mentioned_transport_modes, normalize, unsupported_stop_constraint
 from data_catalog import DATA, ROOT, file_version, geojson_properties, stop_identity_digest
 from spatial import forward
 
@@ -102,6 +102,9 @@ def interpret(question, selected=(), previous=()):
                  r"|accessible|inaccessible|wheelchair|pmr|unknown|unclassified|missing|manquant\w*|inconnu\w*"
                  r"|weekday|weekend|since|depuis|excluding|exclude|without|sauf|hors|route \w+ stops)\b", text):
         return "unsupported", Plan("unsupported")
+    if lyon_district_stop_ranking(text):
+        mode = lyon_ranking_mode(text)
+        return ("ok", Plan("rank_stops", ("69123",), mode)) if mode else ("unsupported", Plan("unsupported"))
     graph_nodes = tuple(dict.fromkeys(f"route:{code.upper()}" for code in
                                      re.findall(r"\b(?:route|line|ligne) ([a-z]+\d+|[a-d])\b", text)))
     if graph_nodes and re.search(r"\b(?:degree|centrality|degre|centralite|associations|neighbors|voisins)\b", text):
@@ -268,7 +271,7 @@ def solve(question, selected=(), previous=(), strategy=0):
             values.append(atom(n/a * (100 if plan.kind == "coverage" else 1),
                                "%" if plan.kind == "coverage" else "stop points/km²"))
         steps = [{"operation": "sum numerator / sum area", "numerator": numerator, "area": "area_km2"}]
-    elif plan.kind in {"count", "share", "graph"}:
+    elif plan.kind in {"count", "share", "graph", "rank_stops"}:
         paths.add(source("stops"))
         lookup = {}
         if plan.mode != "all" or plan.kind == "graph":
@@ -297,7 +300,10 @@ def solve(question, selected=(), previous=(), strategy=0):
             if plan.kind == "share" and len(plan.areas) > 1:
                 raise ValueError("Verify one share geography at a time")
             values = []
-            for scope in plan.areas or (None,):
+            scopes = tuple(sorted(CITY)) if plan.kind == "rank_stops" else plan.areas or (None,)
+            if plan.kind == "rank_stops" and len({str(p["id"]) for p, _ in entries}) != len(entries):
+                raise ValueError("Duplicate stop identities")
+            for scope in scopes:
                 allowed = iris_codes((scope,)) if scope else None
                 rows = [(str(p["id"]), int(plan.mode == "all" or any(lookup.get(code) == plan.mode for code in codes)))
                         for p, codes in entries if allowed is None or str(p["iris_code"]) in allowed]
@@ -323,6 +329,7 @@ def solve(question, selected=(), previous=(), strategy=0):
         "density": "Assigned stop points divided by total land area in km².",
         "coverage": "Dissolved straight-line Phase 2 coverage divided by total land area.",
         "count": "Unique recorded stop-point IDs; mode requires an exact unambiguous route match.",
+        "rank_stops": "Compare distinct stop-point IDs per Lyon arrondissement, with a zero for empty districts.",
         "share": "Matched stop-point IDs divided by all assigned stop-point IDs in the same scope.",
         "graph": "Undirected stop–route association graph, excluding mode and administrative membership edges.",
         "optimize": "Equal grid sample weights, bounded candidate set, binary choices, candidate-only coverage.",

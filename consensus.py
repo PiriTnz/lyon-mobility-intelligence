@@ -14,11 +14,11 @@ from urllib.request import ProxyHandler, Request, build_opener
 from pydantic import Field
 
 from adjudicator import compare_blind
-from assistant import Answer, GEMINI_MODELS, NoRedirect, StrictModel, answer, identify, localized
+from assistant import Answer, GEMINI_MODELS, NoRedirect, StrictModel, answer, identify, localized, lyon_district_stop_ranking, normalize
 from chat_diagnostics import event, stage
 from data_catalog import DATA, file_version
 from gemini_agent import AgentFailure, GeminiTiming, RetryBudget, provider_reason, request_turn
-from independent_solver import interpret
+from independent_solver import CITY, interpret
 from provider_io import OLLAMA_CALLS
 from third_solver import freeze, solve_blind
 from verification import clean_solve, recompute, same, verify_answer
@@ -28,11 +28,11 @@ ScopeCode = Annotated[str, Field(pattern=r"^(?:[0-9]{5}|[0-9]{9})$")]
 
 
 class AnalysisPlan(StrictModel):
-    operation: Literal["count", "density", "coverage", "share", "graph", "optimize", "unsupported"]
+    operation: Literal["count", "rank_stops", "density", "coverage", "share", "graph", "optimize", "unsupported"]
     scope: list[ScopeCode] = Field(max_length=8)
     mode: Literal["all", "bus", "tram", "metro", "funicular"]
     dataset: Literal["stops", "indicators", "network", "none"]
-    aggregation: Literal["distinct_count", "ratio_of_sums", "percent_of_total", "degree", "maximize", "none"]
+    aggregation: Literal["distinct_count", "rank_distinct_count", "ratio_of_sums", "percent_of_total", "degree", "maximize", "none"]
     unit: Literal["stop points", "stop points/km²", "%", "edges", "grid samples", "none"]
     filters: list[Literal["accessibility", "exclusion", "time_window", "physical_stations", "other"]] = Field(
         default_factory=list, max_length=5)
@@ -54,6 +54,7 @@ class PlanReview(StrictModel):
 
 OPERATIONS = {
     "count": ("stops", "distinct_count", "stop points"),
+    "rank_stops": ("stops", "rank_distinct_count", "stop points"),
     "density": ("indicators", "ratio_of_sums", "stop points/km²"),
     "coverage": ("indicators", "ratio_of_sums", "%"),
     "share": ("stops", "percent_of_total", "%"),
@@ -66,9 +67,12 @@ EXAMPLES = (
     ("Combien de points d’arrêt de métro à Lyon 2 ?", "count", ["69382"], "metro", 0),
     ("Quelle couverture à 500 m dans Lyon 3 ?", "coverage", ["69383"], "all", 500),
     ("Densité des arrêts dans le périmètre ?", "density", [], "all", 0),
+    ("Quel arrondissement de Lyon a le plus d’arrêts de bus ?", "rank_stops", ["69123"], "bus", 0),
 )
 FORMULAS = {
     "count": ("Nombre d’identifiants de points d’arrêt distincts après les filtres.", "Distinct stop-point IDs after applying the filters."),
+    "rank_stops": ("Identifiants distincts par arrondissement de Lyon, triés par effectif décroissant. Les ex æquo sont conservés.",
+                   "Distinct IDs per Lyon arrondissement, sorted by descending count. Ties are preserved."),
     "density": ("Somme des points d’arrêt divisée par la somme des surfaces en km².", "Sum of stop points divided by total area in km²."),
     "coverage": ("100 × somme des surfaces couvertes / somme des surfaces IRIS en Lambert-93.", "100 × covered area / total IRIS area in Lambert-93."),
     "share": ("100 × points d’arrêt du mode / points d’arrêt tous modes dans la même zone.", "100 × mode-specific stop points / all stop points in the same area."),
@@ -109,6 +113,9 @@ def gemini_agent_payload(strategy, operation, question, selected, previous, mode
         "INSEE codes 69381 to 69389 and city Lyon is 69123. IRIS codes have nine digits. "
         "Use [] for study-wide scope. Match an explicitly named transport mode. A stop count "
         "counts distinct stop-point IDs. Never supply a numerical result or reasoning. "
+        "For the Lyon arrondissement with the most stop points or a descending ranking of Lyon districts, "
+        "use rank_stops with city scope [\"69123\"]. Do not pick the district or supply a count. "
+        "An explicit city-wide ranking takes precedence over selected IRIS. "
         "Record extra filter categories in filters; mode and radius have their own fields. "
         "Use unsupported if the request needs unprovided filters or assumptions. "
         f"Operation, dataset, aggregation, unit combinations: {json.dumps(OPERATIONS, ensure_ascii=False)}."
@@ -280,17 +287,36 @@ def expert_explanation(plan, proof, status, differences, locale):
     )
 
 
-def simple_result(result, validated, locale):
+def mode_name(mode, locale):
+    return localized(locale, *{"all": ("tous modes", "all modes"), "tram": ("tramway", "tram"),
+                                "bus": ("bus", "bus"), "metro": ("métro", "metro"),
+                                "funicular": ("funiculaire", "funicular")}[mode])
+
+
+def ranked_districts(independent):
+    counts = sorted(((code, row["value"]) for code, row in zip(sorted(CITY), independent.values, strict=True)),
+                    key=lambda item: (-item[1], item[0]))
+    ranks = {}
+    return [{"scope": code, "rank": ranks.setdefault(count, position), "value": count}
+            for position, (code, count) in enumerate(counts, 1)]
+
+
+def simple_result(result, validated, locale, ranking=()):
+    if ranking:
+        districts = ", ".join(localized(locale, f"Lyon {row['scope'][-1]}ᵉ arrondissement",
+                                        f"Lyon district {row['scope'][-1]}")
+                              for row in ranking if row["rank"] == 1)
+        count = ranking[0]["value"]
+        unit = localized(locale, "point d’arrêt" if count == 1 else "points d’arrêt",
+                         "stop point" if count == 1 else "stop points")
+        return f"**{districts}** — **{count} {unit}** ({mode_name(validated.mode, locale)})."
     if validated is None or validated.operation != "count" or len(result.facts) != 1:
         return result.explanation
     scope = ", ".join(validated.scope) or localized(locale, "périmètre de l’étude", "the study area")
     if validated.scope and all(code.startswith("6938") and len(code) == 5 for code in validated.scope):
         scope = ", ".join(localized(locale, f"Lyon {code[-1]}ᵉ arrondissement", f"Lyon district {code[-1]}")
                           for code in validated.scope)
-    mode_label = {"all": ("tous modes", "all modes"), "tram": ("tramway", "tram"),
-                  "bus": ("bus", "bus"), "metro": ("métro", "metro"),
-                  "funicular": ("funiculaire", "funicular")}
-    mode = localized(locale, *mode_label[validated.mode])
+    mode = mode_name(validated.mode, locale)
     count = int(result.facts[0].value)
     stop = localized(locale, "point d’arrêt" if count == 1 else "points d’arrêt",
                      "stop point" if count == 1 else "stop points")
@@ -308,6 +334,9 @@ def run_analysis(question, store, selected, previous, locale, *, cloud=False, lo
     started = monotonic()
     question = redact_question(question, provider.get("key") if provider else None)[:600]
     selected, previous = tuple(selected)[:8], tuple(previous)[:8]
+    city_ranking_question = lyon_district_stop_ranking(normalize(question))
+    if city_ranking_question:
+        selected, previous = (), ()
     try:
         interpretation, intent = interpret(question, selected, previous)
         expected = plan_for(intent) if interpretation == "ok" else None
@@ -359,7 +388,7 @@ def run_analysis(question, store, selected, previous, locale, *, cloud=False, lo
                 result = None
         except (ValueError, OSError, KeyError, TypeError, ArithmeticError):
             result = None
-    elif expected is None and independent.status == "unsupported" and not dispute:
+    elif expected is None and independent.status == "unsupported" and not dispute and not city_ranking_question:
         # Preserve the existing self-verified deterministic queries outside the independent solver's vocabulary.
         with stage("canonical_fallback"):
             result = answer(redact_question(fallback_question or question, provider.get("key") if provider else None), store,
@@ -375,6 +404,9 @@ def run_analysis(question, store, selected, previous, locale, *, cloud=False, lo
     if result is None:
         message = localized(locale, "Le périmètre ou le calcul n’a pas pu être vérifié. Aucun résultat numérique n’est présenté.",
                             "The scope or calculation could not be verified. No numerical answer is shown.")
+        if city_ranking_question and expected is None:
+            message = localized(locale, "Ce classement ne prend en charge que le nombre décroissant de points d’arrêt par arrondissement de Lyon, avec au plus un mode TCL et sans filtre supplémentaire.",
+                                "This ranking supports descending stop-point counts across Lyon arrondissements, with at most one TCL mode and no additional filters.")
         result = Answer(status="unverified", explanation=message, facts=[], backend=localized(locale, "Non vérifié", "Unverified"))
         proof["status"] = "disputed"
     elif result.facts:
@@ -393,10 +425,15 @@ def run_analysis(question, store, selected, previous, locale, *, cloud=False, lo
     else:
         report_status = "accepted" if result.facts else "no_numeric_answer"
 
+    ranking = ranked_districts(independent) if validated and validated.operation == "rank_stops" else []
     expert = expert_explanation(validated, proof, status, differences, locale)
-    result = result.model_copy(update={"explanation": simple_result(result, validated, locale)})
-    simple = simple_result(result, validated, "fr")
-    if locale != "fr" and (validated is None or validated.operation != "count" or len(result.facts) != 1):
+    if ranking:
+        lines = [f"| {row['rank']} | {row['scope']} | {row['value']} |" for row in ranking]
+        expert += "\n\n" + localized(locale, "| Rang | Code INSEE | Points d’arrêt |", "| Rank | INSEE code | Stop points |")
+        expert += "\n| --- | --- | ---: |\n" + "\n".join(lines)
+    result = result.model_copy(update={"explanation": simple_result(result, validated, locale, ranking)})
+    simple = simple_result(result, validated, "fr", ranking)
+    if not ranking and locale != "fr" and (validated is None or validated.operation != "count" or len(result.facts) != 1):
         if validated:
             simple = recompute(store, independent.plan, "fr").explanation
         elif proof.get("status") == "canonical_fact_store":
@@ -418,5 +455,9 @@ def run_analysis(question, store, selected, previous, locale, *, cloud=False, lo
                   "independent_verification": proof, "simple_explanation": simple, "expert_explanation": expert,
                   "data_sources": sources,
                   "execution_times_s": {"verification": round(monotonic()-verify_started, 6), "total": round(monotonic()-started, 6)}}
+        if ranking:
+            report["district_ranking"] = ranking
+        if reason:
+            report["provider_fallback"] = reason
         report["sha256"] = report_hash(report)
     return result, report

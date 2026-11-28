@@ -9,7 +9,7 @@ import unicodedata
 
 import numpy as np
 
-from assistant import mentioned_transport_modes, unsupported_stop_constraint
+from assistant import lyon_district_stop_ranking, lyon_ranking_mode, mentioned_transport_modes, unsupported_stop_constraint
 from data_catalog import DATA, ROOT, file_version, geojson_properties, stop_identity_digest
 
 NAMES = ("indicators", "stops", "bus", "tram", "rail", "iris")
@@ -69,6 +69,7 @@ def solve_blind(request, seconds=8):
 
     used = {}
     q = text_key(request.question)
+    rank_stops = lyon_district_stop_ranking(q)
     if unsupported_stop_constraint(q):
         return finish("unsupported", reason="Unsupported mode or service filter")
     if re.search(r"\b(?:add|ajout\w*|travel time|temps de trajet|physical|wheelchair|accessible|pmr|near|within|highest|lowest|exactly|average|exclude|sauf|paris|marseille|lyon 1[0-9])\b", q):
@@ -104,6 +105,11 @@ def solve_blind(request, seconds=8):
         if len(mode_words) > 1:
             return finish("unsupported", datasets=used)
         mode = mode_words[0] if mode_words else "all"
+        if rank_stops:
+            mode = lyon_ranking_mode(q)
+            if mode is None:
+                return finish("unsupported", datasets=used)
+            areas = ("69123",)
         routes = tuple(dict.fromkeys("route:" + value.upper() for value in re.findall(r"\b(?:route|line|ligne) ([a-z]+\d+|[a-d])\b", q)))
         graph = bool(routes and re.search(r"\b(?:degree|degre|associations|neighbors|voisins|centrality)\b", q))
         if not areas and not graph and not re.search(r"\b(?:dataset|study area|perimetre|all iris)\b", q):
@@ -114,9 +120,10 @@ def solve_blind(request, seconds=8):
         coverage = radius and re.search(r"\b(?:coverage|couverture|covered land)\b", q)
         density = re.search(r"\b(?:density|densite|per km2|par km2)\b", q)
         city_districts = {str(code) for code in range(69381, 69390)}
+        scopes = tuple(sorted(city_districts)) if rank_stops else areas or (None,)
         groups = [set(row["iris_code"] for row in indicators if scope in (row["iris_code"], row["insee"])
                       or scope == "69123" and row["insee"] in city_districts)
-                  if scope else ids for scope in areas or (None,)]
+                  if scope else ids for scope in scopes]
         values, identities = [], {}
         if coverage and re.search(r"\b(?:optim\w*|maximi\w*)\b", q):
             candidates = re.search(r"\b(?:candidates?|candidats?|ids) ((?:\d{1,14} )*\d{1,14})\b", q)
@@ -175,10 +182,12 @@ def solve_blind(request, seconds=8):
                 if share and (mode == "all" or len(groups) > 1):
                     return finish("unsupported", datasets=used)
                 kind, method = ("share" if share else "count"), "NumPy boolean index intersection and population count"
+                if rank_stops:
+                    kind = "rank_stops"
                 matched = np.asarray([mode == "all" or any(lookup.get(code) == {mode} for code in row)
                                       for row in services], dtype=bool)
                 iris = np.asarray([str(p.get("iris_code")) for p in stops])
-                for area, group in zip(areas or (None,), groups):
+                for area, group in zip(scopes, groups):
                     inside = np.isin(iris, list(group)) if area else np.ones(len(stops), bool)
                     selected = stop_ids[inside & matched]
                     total, count = int(np.count_nonzero(inside)), len(selected)
@@ -193,7 +202,7 @@ def solve_blind(request, seconds=8):
         return finish("ok", intent=kind, areas=list(areas), mode=mode, nodes=list(routes), radius=int(radius[1]) if coverage else 0,
                       datasets=used, values=values, records=identities, method=method,
                       assumptions="Primary IRIS assignment and unique route-mode lookup; mode matches include multimodal points."
-                                  if kind in {"count", "share"} else "Use the source indicator area or recorded route memberships.")
+                                  if kind in {"count", "share", "rank_stops"} else "Use the source indicator area or recorded route memberships.")
     except TimeoutError:
         return finish("timeout", datasets=used)
     except (OSError, ValueError, KeyError, ArithmeticError):
