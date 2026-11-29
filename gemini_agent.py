@@ -19,10 +19,11 @@ from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener
 from dotenv import dotenv_values
 from pydantic import Field, ValidationError
 
-from analytical_tools import Executor, declarations
+from analytical_tools import Executor, TableArgs, ToolContractRejection, declarations
 from assistant import (Answer, Fact, DEFAULT_GEMINI_MODEL, GEMINI_MODELS, GeminiLimit, NoRedirect, StrictModel,
                        format_value, localized, mentioned_transport_modes, normalize)
 from data_catalog import DATA
+from chat_diagnostics import event
 from provider_io import GEMINI_CALLS, ProviderBusy, ProviderDeadline
 from typing import Literal, Annotated
 
@@ -472,6 +473,49 @@ def render(executor, presentation, language, usage):
                   analysis_evidence=[asdict(e) for e in executor.evidence], agent_usage=usage)
 
 
+TABLE_DIAGNOSTIC_FIELDS = frozenset(TableArgs.model_fields) | {
+    "measures.op", "measures.column", "measures.other", "filters.op", "filters.column", "filters.value",
+}
+TABLE_EXECUTOR_REJECTIONS = {
+    "Unknown dataset": ("unknown_dataset", "dataset"),
+    "Unknown or inconsistent geographic identifier": ("unknown_geography", "scope"),
+    "Dataset lacks primary IRIS identifiers; a spatial query may be required": ("missing_geography_column", "scope"),
+    "Stop identifiers are missing or duplicated": ("invalid_stop_identities", "dataset"),
+    "Mode can only filter the stops dataset": ("mode_requires_stops", "mode"),
+    "Dataset join is not registered": ("unregistered_join", "join"),
+    "Unknown filter column": ("unknown_filter_column", "filters.column"),
+    "Unknown measure column": ("unknown_measure_column", "measures.column"),
+    "Invalid grouping columns": ("invalid_grouping", "group_by"),
+    "Sort measure index is out of range": ("sort_measure_out_of_range", "sort_measure"),
+    "IRIS context and analytical snapshot versions differ": ("snapshot_mismatch", "scope"),
+}
+
+
+def table_rejection(exc, stage, attempt, model):
+    fields = ()
+    if isinstance(exc, ValidationError):
+        stage = "schema_validation"
+        issue = exc.errors(include_input=False, include_context=False, include_url=False)[0]
+        rule = f"schema_{issue['type']}"
+        path = [part for part in issue["loc"] if isinstance(part, str)]
+        if path:
+            nested = ".".join(path[:2])
+            fields = (nested if nested in TABLE_DIAGNOSTIC_FIELDS else path[0],)
+    elif isinstance(exc, ToolContractRejection):
+        stage, rule, fields = "contract_validation", exc.rule, exc.fields
+    elif stage == "executor":
+        rule, field = TABLE_EXECUTOR_REJECTIONS.get(
+            exc.args[0] if len(exc.args) == 1 and isinstance(exc.args[0], str) else None,
+            ("deadline_or_call_budget" if isinstance(exc, TimeoutError) else "execution_error", "unknown"),
+        )
+        fields = (field,)
+    else:
+        rule = "authorization_denied"
+    fields = sorted({field for field in fields if field in TABLE_DIAGNOSTIC_FIELDS})
+    return {"stage": stage, "rule": rule, "field": fields[0] if len(fields) == 1 else "unknown",
+            "fields": fields, "attempt": attempt, "model": model}
+
+
 def call_agent(question, store, selected, history, language, key, model, session_requests, budget,
                transport=request_turn, timing=None, *, authorize=None, contract=None, reserved=False,
                rounds=MAX_ROUNDS, attempt_trace=None):
@@ -504,6 +548,7 @@ def call_agent(question, store, selected, history, language, key, model, session
     contents = [{"role": "user", "parts": [{"text": json.dumps(context, ensure_ascii=False)}]}]
     catalog = {name: info.description for name, info in DATA.items()}
     usage = {}
+    attempts = 0
     for _ in range(rounds):
         remaining = executor.deadline - monotonic()
         if remaining <= 0:
@@ -518,6 +563,7 @@ def call_agent(question, store, selected, history, language, key, model, session
         try:
             response = retry.request(transport, model, key, payload)
         finally:
+            attempts += 1 + retry.used - before
             if attempt_trace is not None:
                 attempt_trace["provider_attempts"] += 1 + retry.used - before
         if monotonic() >= executor.deadline:
@@ -549,6 +595,8 @@ def call_agent(question, store, selected, history, language, key, model, session
                 return Answer(status="clarification_or_unsupported", explanation=localized(language, *CLARIFICATIONS[reason]),
                               facts=[], backend="Gemini", analysis_evidence=[asdict(e) for e in executor.evidence],
                               agent_usage=usage)
+            rejection = None
+            rejection_stage = "authorization"
             try:
                 if authorize is not None:
                     authorize(name, args, executor)
@@ -576,9 +624,15 @@ def call_agent(question, store, selected, history, language, key, model, session
                             or type(radius) not in (int, float) or type(site_budget) is not int
                             or str(site_budget) not in literals or not any(float(value) == radius for value in literals)):
                         raise ValueError("Explicit scenario inputs are required")
+                rejection_stage = "executor"
                 result = executor.run(name, args)
-            except (ValidationError, ValueError, OSError, TypeError, KeyError, ArithmeticError):
+            except (ValidationError, ValueError, OSError, TypeError, KeyError, ArithmeticError) as exc:
                 result = {"error": "Invalid arguments or unavailable data. Inspect the dataset/schema or ask for missing inputs."}
+                if name == "analyze_table":
+                    rejection = table_rejection(exc, rejection_stage, attempts, model)
+                    fields = ",".join(rejection["fields"]) or "unknown"
+                    event("gemini_tool", "rejected",
+                          category=f"{name}:{attempts}:{model}:{rejection['stage']}:{rejection['rule']}:{fields}")
                 if attempt_trace is not None:
                     attempt_trace["rejected_tools"] += 1
             if attempt_trace is not None:
@@ -586,6 +640,8 @@ def call_agent(question, store, selected, history, language, key, model, session
                           "outcome": "rejected" if "error" in result else "executed"}
                 if "result_id" in result:
                     action["result_id"] = result["result_id"]
+                if rejection is not None:
+                    action["rejection"] = rejection
                 attempt_trace["actions"].append(action)
             part = {"name": name, "response": result}
             if isinstance(call.get("id"), str):

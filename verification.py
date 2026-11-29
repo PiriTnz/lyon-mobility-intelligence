@@ -4,7 +4,7 @@ import math
 import sqlite3
 from time import monotonic
 
-from analytical_tools import REGISTRY, Executor
+from analytical_tools import REGISTRY, Executor, ToolContractRejection
 from assistant import Answer, localized
 from data_catalog import DATA, file_version, stop_identity_digest
 from independent_solver import CITY, optimization, solve, spatial_stop_count
@@ -58,6 +58,20 @@ def composition_steps(plan):
                 yield scope, metric, "analyze_table", {"dataset": "indicators", "scope": [scope], "measures": [measure]}
 
 
+def contract_fields(actual, expected):
+    fields = []
+    for field, wanted in expected.items():
+        given = actual[field]
+        if given == wanted:
+            continue
+        if field in {"measures", "filters"} and len(given) == len(wanted):
+            fields.extend(f"{field}.{key}" for item, target in zip(given, wanted)
+                          for key in target if item[key] != target[key])
+        else:
+            fields.append(field)
+    return tuple(sorted(set(fields)))
+
+
 def composed_tool_policy(plan):
     """Authorize typed work individually and bind arithmetic to completed inputs."""
     slots = [(tool, args) for _, _, tool, args in composition_steps(plan)]
@@ -92,9 +106,24 @@ def composed_tool_policy(plan):
             raise ValueError("Tool is outside the verified request")
         schema = REGISTRY[name][0]
         actual = schema.model_validate(args).model_dump()
-        if not any(tool == name and found[index] is None and actual == schema.model_validate(target).model_dump()
-                   for index, (tool, target) in enumerate(slots)):
-            raise ValueError("Tool arguments exceed or repeat the verified request")
+        differences = []
+        for index, (tool, target) in enumerate(slots):
+            if tool != name:
+                continue
+            wanted = schema.model_validate(target).model_dump()
+            if actual == wanted:
+                if found[index] is None:
+                    return
+                differences.append(())
+            else:
+                differences.append(contract_fields(actual, wanted))
+        if () in differences:
+            raise ToolContractRejection("step_already_completed")
+        if differences:
+            size = min(map(len, differences))
+            fields = tuple(sorted({field for diff in differences if len(diff) == size for field in diff}))
+            raise ToolContractRejection("arguments_outside_contract", fields)
+        raise ToolContractRejection("tool_not_in_contract")
 
     def canonicalize(answer):
         found = slot_refs(answer.analysis_evidence)

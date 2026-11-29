@@ -16,10 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from assistant import DEFAULT_GEMINI_MODEL, FactStore, GeminiBudget
 from consensus import decode_plan, plan_for, report_hash, run_analysis
-from gemini_agent import GeminiTiming
+from gemini_agent import AgentFailure, GeminiTiming, call_agent
 from independent_solver import interpret
 from provider_io import ProviderDeadline
-from verification import clean_solve, compare, recompute
+from verification import clean_solve, compare, composed_tool_policy, recompute
 
 QUESTIONS = (
     "Quel arrondissement de Lyon possède le plus grand nombre de points d’arrêt de tramway, et combien en compte-t-il ?",
@@ -362,6 +362,63 @@ def check_dynamic_tools(store, stops, districts):
     print("PASS dynamic discovery, reversed execution order, semantic tool denial, retry, and independent release gate")
 
 
+def check_table_rejection_diagnostics(store):
+    secret = "sensitive_fixture"
+    question = "Compare the number of metro stops in Lyon 3 and Lyon 6 and give the difference."
+    _, plan = interpret(question)
+    policy, _, contract = composed_tool_policy(plan)
+    valid = contract["allowed_measure_calls"][0]["arguments"]
+    inputs = deque([
+        {**valid, "scope": [secret]},
+        {**valid, "measures": [{"op": "count_distinct", "column": "id"}]},
+        {**valid, "dataset": secret},
+        {**valid, "dataset": "unknown_fixture"},
+    ])
+
+    def authorize(name, args, executor):
+        if args["dataset"] == secret:
+            raise ValueError(secret)
+        if args["dataset"] != "unknown_fixture":
+            policy(name, args, executor)
+
+    responses = []
+
+    def transport(model, key, payload, timeout):
+        responses.extend(part["functionResponse"] for part in payload["contents"][-1]["parts"]
+                         if "functionResponse" in part)
+        return {"candidates": [{"content": {"role": "model", "parts": [
+            {"functionCall": {"name": "analyze_table", "args": inputs.popleft()}}
+        ]}}]}
+
+    trace = {"actions": [], "provider_attempts": 0, "rejected_tools": 0}
+    with patch("gemini_agent.event") as diagnostic:
+        try:
+            call_agent(question, store, [], [], "en", secret, DEFAULT_GEMINI_MODEL, deque(), GeminiBudget(),
+                       transport=transport, timing=GeminiTiming(retries=0), authorize=authorize, contract=contract,
+                       rounds=4, attempt_trace=trace)
+        except AgentFailure as exc:
+            assert str(exc) == "round_limit"
+        else:
+            raise AssertionError("Rejected calls unexpectedly produced an answer")
+    assert trace["provider_attempts"] == trace["rejected_tools"] == 4
+    assert all(action["tool"] == "analyze_table" and action["outcome"] == "rejected" for action in trace["actions"])
+    rejected = [action["rejection"] for action in trace["actions"]]
+    assert [(item["stage"], item["rule"], item["field"]) for item in rejected] == [
+        ("schema_validation", "schema_string_pattern_mismatch", "scope"),
+        ("contract_validation", "arguments_outside_contract", "unknown"),
+        ("authorization", "authorization_denied", "unknown"),
+        ("executor", "unknown_dataset", "dataset"),
+    ]
+    assert rejected[1]["fields"] == ["measures.column", "measures.op"]
+    assert [item["attempt"] for item in rejected] == [1, 2, 3, 4]
+    assert all(item["model"] == DEFAULT_GEMINI_MODEL for item in rejected)
+    assert diagnostic.call_count == 4
+    assert all(value not in str((trace, diagnostic.call_args_list, responses)) for value in (
+        secret, "unknown_fixture", question, "69383",
+    ))
+    print("PASS four distinguishable table rejection stages and privacy-safe logs, reports and errors")
+
+
 def check_dashboard():
     from streamlit.testing.v1 import AppTest
     with patch.dict(os.environ, {"TCL_MODE": "cloud", "GEMINI_API_KEY": ""}):
@@ -389,5 +446,6 @@ if __name__ == "__main__":
     check_semantic_holdback(store, stops, districts)
     check_analytical_scope(store, stops, districts)
     check_dynamic_tools(store, stops, districts)
+    check_table_rejection_diagnostics(store)
     check_dashboard()
     print(f"Composable GIS suite completed in {monotonic()-started:.3f} seconds")

@@ -61,6 +61,13 @@ class TableArgs(DatasetArgs):
     limit: int = Field(default=8, ge=1, le=MAX_RESULTS)
 
 
+class ToolContractRejection(ValueError):
+    def __init__(self, rule, fields=()):
+        super().__init__(rule)
+        self.rule = rule
+        self.fields = fields
+
+
 class LocationArgs(StrictModel):
     name: Annotated[str, Field(min_length=1, max_length=100)]
 
