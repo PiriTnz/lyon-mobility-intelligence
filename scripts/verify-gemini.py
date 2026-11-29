@@ -133,7 +133,7 @@ def verify_consensus(key, model, timing):
                  timing.response, connect_timeout=timing.connect,
                  observer=partial(record, "minimal authenticated generation"))
     result, report = run_analysis(
-        LYON_7, FactStore(), [], [], "fr", cloud=True,
+        LYON_7, FactStore(), [], [], "fr", cloud=True, llm_first=False,
         provider={"key": key, "model": model, "session_requests": deque(),
                   "budget": GeminiBudget(), "timing": timing},
     )

@@ -133,7 +133,6 @@ def resolve_turn(question, store, areas, history, locale, cloud, provider):
         ) and len(references) >= 2:
             codes = references[:2]
         question_for_data = follow_up(question, previous)
-        intent, _ = identify(question_for_data, codes, store, locale)
         report_scope = (history[-1][5].get("validated_parameters") or {}).get("scope") if history and len(history[-1]) == 6 else None
     options = {"cloud": cloud, "local_reviews": os.getenv("TCL_ENABLE_OLLAMA_REVIEW", "1") == "1",
                "agentic": os.getenv("TCL_ENABLE_AGENTIC_ANALYSIS", "0") == "1",
@@ -148,6 +147,7 @@ def resolve_turn(question, store, areas, history, locale, cloud, provider):
                 raise
             event("assistant", "fallback", category=type(exc).__name__, fallback=True)
             result, report = run_analysis(question, store, areas, report_scope or references, locale, **options)
+    intent, _ = identify(question_for_data, codes, store, locale)
     return question, result, intent or previous, store.fingerprint, areas.copy(), report
 
 
@@ -204,8 +204,9 @@ def assistant_panel(store, map_codes, *, expert=False):
                 if expert and len(turn) == 6:
                     with st.expander(tr("analysis_method")):
                         st.markdown(turn[5]["expert_explanation"])
-                        st.json({key: turn[5][key] for key in (
-                            "validated_parameters", "disagreements", "independent_verification", "data_sources"
+                        st.json({key: turn[5].get(key) for key in (
+                            "validated_parameters", "disagreements", "model_participation", "hybrid_review",
+                            "independent_verification", "data_sources"
                         )}, expanded=False)
     if history and len(history[-1]) == 6:
         with request_context(request_id), stage("download_render"):

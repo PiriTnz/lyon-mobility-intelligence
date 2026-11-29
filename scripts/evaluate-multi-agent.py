@@ -243,7 +243,7 @@ def analyze(case, store, **kwargs):
     from consensus import run_analysis
 
     _, report = run_analysis(case["question"], store, case.get("selected", []), case.get("previous", []),
-                             case["locale"], cloud=True, local_reviews=True, **kwargs)
+                             case["locale"], cloud=True, local_reviews=True, llm_first=False, **kwargs)
     assert integrity(report)
     return report
 

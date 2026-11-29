@@ -140,14 +140,17 @@ def mentioned_transport_modes(normalized_question):
                  if re.search(rf"\b(?:{words})\b", normalized_question))
 
 
+SERVICE_CALENDAR = (r"\b(?:weekdays?|weekends?|monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
+                    r"jours ouvres|en semaine|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\b")
+
+
 def unsupported_stop_constraint(text):
     """Keep unsupported mode and service filters from turning into unfiltered counts."""
     stop_question = re.search(r"\b(?:stops?|arrets?|boarding points?)\b", text)
     constraint = re.search(
         r"\b(?:trains?|rail(?:way)?|ter|rer|unclassified|unknown (?:transport )?mode|"
-        r"(?:transport )?mode (?:inconnu|manquant|non classe)\w*|"
-        r"weekdays?|weekends?|jours ouvres|en semaine|samedi|dimanche)\b", text)
-    return bool(stop_question and constraint)
+        r"(?:transport )?mode (?:inconnu|manquant|non classe)\w*)\b", text)
+    return bool(stop_question and (constraint or re.search(SERVICE_CALENDAR, text)))
 
 
 def lyon_district_stop_ranking(text):

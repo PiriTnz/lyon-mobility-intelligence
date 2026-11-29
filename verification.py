@@ -74,7 +74,11 @@ def contract_fields(actual, expected):
 
 def composed_tool_policy(plan):
     """Authorize typed work individually and bind arithmetic to completed inputs."""
-    slots = [(tool, args) for _, _, tool, args in composition_steps(plan)]
+    if plan.kind == "compose":
+        slots = [(tool, args) for _, _, tool, args in composition_steps(plan)]
+    else:
+        slots = [("analyze_table", table_args(plan.kind, area, plan.mode, plan.radius))
+                 for area in plan.areas or (None,)]
     discovery = {"search_catalog", "read_methodology", "inspect_dataset", "resolve_geography"}
 
     def slot_refs(entries):
@@ -95,12 +99,18 @@ def composed_tool_policy(plan):
         entries = [asdict(item) for item in executor.evidence]
         found = slot_refs(entries)
         if name == "calculate":
-            if plan.composition.derived == "none" or not all(found) or any(e["tool"] == name for e in entries):
-                raise ValueError("Arithmetic dependencies are not ready")
+            if plan.kind != "compose" or plan.composition.derived == "none":
+                raise ToolContractRejection("arithmetic_not_requested", ("operation",))
+            REGISTRY[name][0].model_validate(args)
+            if not all(found):
+                raise ToolContractRejection("arithmetic_dependencies_pending", ("left", "right"))
+            if any(e["tool"] == name for e in entries):
+                raise ToolContractRejection("step_already_completed")
             expected = {"operation": plan.composition.derived, "left": first_cell(found[0])["ref"],
                         "right": first_cell(found[1])["ref"]}
             if args != expected:
-                raise ValueError("Arithmetic references differ from the verified request")
+                raise ToolContractRejection("arithmetic_contract_mismatch",
+                                            tuple(field for field in expected if args[field] != expected[field]))
             return
         if name not in {"analyze_table", "analyze_spatial"}:
             raise ValueError("Tool is outside the verified request")
@@ -421,11 +431,11 @@ def recompute(store, plan, language):
     executor = Executor(store)
     if plan.kind == "compose":
         steps = list(composition_steps(plan))
-        for _, _, tool, args in steps:
-            executor.run(tool, args)
+        results = [executor.run(tool, args) for _, _, tool, args in steps]
         if plan.composition.derived != "none":
-            executor.run("calculate", {"operation": plan.composition.derived, "left": "e1r1m0", "right": "e2r1m0"})
-        refs = [f"e{i}" for i in range(1, len(executor.evidence) + 1)]
+            left, right = (result["rows"][0]["metrics"][0]["ref"] for result in results)
+            results.append(executor.run("calculate", {"operation": plan.composition.derived, "left": left, "right": right}))
+        refs = [result["result_id"] for result in results]
     elif plan.kind == "rank_stops":
         executor.run("analyze_table", district_ranking_args(plan.mode))
         refs = ["e1"]

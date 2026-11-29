@@ -1,6 +1,6 @@
 # Analytical agent and model explorer
 
-The dashboard compares three structured Gemini plans and independently verifies the result from the source data. With the opt-in flag `TCL_ENABLE_AGENTIC_ANALYSIS=1`, an admitted composed request can reach the analytical tool-call client. Local Python runs registered operations and renders measured values in the active language. The dashboard contract limits the tools and operands available to this path. The separate analytical probe exercises a broader registry. Existing deterministic questions remain available when Gemini is disabled or unavailable. See the [dashboard workflow](README.md#architecture-and-supported-analytics) and the [release evaluation](ANALYTICAL_ARCHITECTURE_AUDIT.md).
+The dashboard starts with zero-shot Gemini interpretation, adds blind one-shot review for unfamiliar or compound requests, and escalates disputed interpretations to few-shot review. All three prompts interpret the original question. On disagreements, local mode can run sequential advisory reviews by `llama3.2:1b` and `phi3:mini`. Cloud mode skips both. The report identifies participation and skip or failure reasons. The compiler uses server-validated operations and verifies ordered result-cell arithmetic against independent source data. With `TCL_ENABLE_AGENTIC_ANALYSIS=1`, reports distinguish compiled interpretations from deterministic fallback. See the [dashboard workflow](README.md#architecture-and-supported-analytics) and the [acceptance audit](ANALYTICAL_ARCHITECTURE_AUDIT.md).
 
 ## Catalog and execution
 

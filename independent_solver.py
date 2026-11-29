@@ -67,44 +67,21 @@ class Check:
 
 
 def geography(text, data):
-    known = {row["iris_code"] for row in data}
-    mentioned = re.findall(r"\b\d{9}\b", text)
-    if mentioned:
-        if not set(mentioned) <= known:
-            return "unknown", ()
-        return "ok", tuple(dict.fromkeys(mentioned))
-    if re.search(r"\b(?:paris|marseille|metropole|metropolitan)\b", text):
-        return "unknown", ()
-    number = r"(\d{1,2})(?:eme|er|e|st|nd|rd|th)?"
-    districts = set(re.findall(rf"\blyon(?: s)? {number}\b|\b{number} arrondissement (?:of|de) lyon\b", text))
-    if districts:
-        codes = {f"6938{a or b}" for a, b in districts}
-        return ("ok", tuple(sorted(codes))) if codes <= CITY else ("unknown", ())
-    if re.search(r"\b(?:city of lyon|commune de lyon|ville de lyon|lyon city|69123)\b|\b(?:in|dans|a) lyon$", text):
-        return "ok", ("69123",)
-    match = re.search(r"\b6938[1-9]\b", text)
-    if match:
-        return "ok", (match[0],)
-    matches = {}
-    for row in data:
-        for name in (normalize(row["iris_name"]), normalize(row["commune"])):
-            if len(name) > 4 and re.search(rf"\b{re.escape(name)}\b", text):
-                matches.setdefault(name, set()).add(row["iris_code"] if name == normalize(row["iris_name"]) else row["insee"])
-    if matches:
-        longest = max(matches, key=len)
-        candidates = matches[longest]
-        return ("ok", tuple(candidates)) if len(candidates) == 1 else ("ambiguous", ())
-    return "unspecified", ()
+    return composition_geography(text, data, check_lists=False)
 
 
-def composition_geography(text, data):
+def composition_geography(text, data, *, check_lists=True):
     """Resolve each explicit mention before consulting session context."""
     if re.search(r"\b(?:paris|marseille|metropole|metropolitan|greater lyon)\b", text):
         return "unknown", ()
     known = {row["iris_code"] for row in data} | {row["insee"] for row in data} | {"69123"}
+    if re.search(r"\b(?:postal code|postcode|code postal|lyon) 69[0-9]{3}\b", text):
+        numbers = re.findall(r"\b(?:postal code|postcode|code postal|lyon) (69[0-9]{3})\b", text)
+        if any(code not in CITY | {"69123"} for code in numbers) or re.search(r"\b(?:postal code|postcode|code postal)\b", text):
+            return "postal_scope", ()
     mentions = [(m.start(), m.end(), {m[0]}) for m in re.finditer(r"\b\d{9}\b|\b\d{5}\b", text)]
     ordinal = r"(\d{1,2})(?:eme|er|e|st|nd|rd|th)?"
-    for match in re.finditer(rf"\blyon(?: s)? {ordinal}\b|\b{ordinal} arrondissement (?:of|de) lyon\b", text):
+    for match in re.finditer(rf"\blyon(?: s)? (?:arrondissement )?{ordinal}\b|\b{ordinal} arrondissement (?:of|de) lyon\b", text):
         mentions.append((match.start(), match.end(), {f"6938{match[1] or match[2]}"}))
     if re.search(r"\blyon \d{1,2} (?:and|et) \d{1,2}\b", text):
         return "ambiguous", ()
@@ -133,7 +110,7 @@ def composition_geography(text, data):
             areas.append(code)
         spans.append((start, stop))
         end = stop
-    if spans:
+    if spans and check_lists:
         # Retain unresolved list operands rather than reducing a comparison to
         # whatever happens to match a catalog alias.
         first, last = spans[0][0], spans[-1][1]
@@ -157,7 +134,7 @@ def composition_geography(text, data):
     return ("ok", tuple(areas)) if areas else ("unspecified", ())
 
 
-def interpret(question, selected=(), previous=()):
+def interpret(question, selected=(), previous=(), *, detect_unrecognized=False):
     text = normalize(question)
     if unsupported_stop_constraint(text):
         return "unsupported", Plan("unsupported")
@@ -173,7 +150,7 @@ def interpret(question, selected=(), previous=()):
             r"\b(?:in|dans) (?!lyon\b|the city of lyon\b|la ville de lyon\b|"
             r"the dataset\b|le jeu de donnees\b|les arrondissements de lyon\b|all (?:transport |transit )?modes?\b|tous (?:les )?modes\b)[a-z]",
             text)
-        if (scope_status in {"unknown", "ambiguous", "missing_inputs"}
+        if (scope_status in {"unknown", "ambiguous", "missing_inputs", "postal_scope"}
                 or any(code != "69123" for code in explicit) or unbound_location):
             return "ambiguous", Plan("rank_stops")
         return "ok", Plan("rank_stops", ("69123",), mode, ranking=ranking)
@@ -192,7 +169,10 @@ def interpret(question, selected=(), previous=()):
             return "unsupported", Plan("graph")
         return "ok", Plan("graph", nodes=graph_nodes)
     indicators = records("indicators")
-    state, areas = composition_geography(text, indicators) if composed else geography(text, indicators)
+    optimizing = bool(re.search(r"\b(?:optimi\w*|maximi\w*)\b", text) and re.search(r"\b(?:coverage|couverture)\b", text))
+    candidates = re.search(r"\b(?:candidates?|candidats?|ids) ((?:\d{1,14} )*\d{1,14})\b", text) if optimizing else None
+    scope_text = text[:candidates.start()] + text[candidates.end():] if candidates else text
+    state, areas = composition_geography(scope_text, indicators) if composed else geography(scope_text, indicators)
     if not composed and areas and re.search(r"\b(?:stops?|arrets?)\b", text) and re.search(
             r"\b(?:and|et|versus|vs)\b", text):
         checked_state, explicit = composition_geography(text, indicators)
@@ -200,7 +180,7 @@ def interpret(question, selected=(), previous=()):
             return checked_state, Plan("geography")
         if explicit and set(explicit) != set(areas):
             return "ambiguous", Plan("geography")
-    if state in {"ambiguous", "unknown", "missing_inputs"}:
+    if state in {"ambiguous", "unknown", "missing_inputs", "postal_scope"}:
         return state, Plan("geography")
     if not areas and re.search(r"\b(?:first two|ces deux|deux premier\w*|those two|their)\b", text):
         areas = tuple(previous[:2] or selected[:2])
@@ -221,8 +201,7 @@ def interpret(question, selected=(), previous=()):
             return "unsupported", Plan("unsupported")
         return "ok", Plan("compose", areas, modes[0] if modes else "all", composition=composed)
     radius = re.search(r"\b(\d{1,4})\s*(?:m|meters?|metres?)\b", text)
-    if re.search(r"\b(?:optimi\w*|maximi\w*)\b", text) and re.search(r"\b(?:coverage|couverture)\b", text):
-        candidates = re.search(r"\b(?:candidates?|candidats?|ids) ((?:\d{1,14} )*\d{1,14})\b", text)
+    if optimizing:
         budget = re.search(r"\b(?:budget(?: of| de)?|at most|au plus) (\d{1,2})\b", text)
         grid = re.search(r"\b(?:grid|grille) (\d{2,3})\b", text)
         if len(areas) != 1 or not candidates or not budget or not radius:
@@ -230,7 +209,7 @@ def interpret(question, selected=(), previous=()):
         return "ok", Plan("optimize", areas, radius=int(radius[1]), budget=int(budget[1]),
                           candidates=tuple(candidates[1].split()), grid=int(grid[1]) if grid else 100)
     if not areas and not re.search(r"\b(?:dataset|study area|perimetre|all iris)\b", text):
-        return "unsupported", Plan("unsupported")
+        return "unsupported", Plan("unrecognized" if detect_unrecognized else "unsupported")
     if re.search(r"\b(?:highest|lowest|top|rank|ranking|classement|plus faible|plus eleve)\b", text):
         return "unsupported", Plan("ranking")
     if re.search(r"\b(?:compare|comparer|versus)\b", text) and len(areas) < 2:
@@ -253,7 +232,7 @@ def interpret(question, selected=(), previous=()):
         if share and (mode == "all" or len(areas) > 2 or re.search(r"\b(?:together|ensemble|combined)\b", text)):
             return "unsupported", Plan("share")
         return "ok", Plan("share" if share else "count", areas, mode)
-    return "unsupported", Plan("unsupported")
+    return "unsupported", Plan("unrecognized" if detect_unrecognized else "unsupported")
 
 
 def iris_codes(areas):
@@ -436,6 +415,11 @@ def solve(question, selected=(), previous=(), strategy=0):
     state, plan = interpret(question, selected, previous)
     if state != "ok":
         return Check(plan, "independent language and source identifiers", state, [], [], {}, {})
+    return solve_plan(plan, strategy)
+
+
+def solve_plan(plan, strategy=0):
+    """Replay an already authorized semantic contract against the source snapshot."""
     if plan.kind == "compose":
         values, paths, detail = composed_values(plan, strategy)
         return Check(plan, "source record and indicator replay", "ok",

@@ -86,7 +86,7 @@ def run(store, messages, *, cloud=False, enable_review=True, reviewer=None, ques
                     budget=GeminiBudget(), timing=GeminiTiming(retries=0), transport=transport)
     kwargs = {"reviewer": reviewer} if reviewer else {}
     result, report = run_analysis(question, store, selected, previous, "fr", provider=provider, cloud=cloud,
-                                  local_reviews=enable_review, **kwargs)
+                                  local_reviews=enable_review, llm_first=False, **kwargs)
     contents = [json.loads(item["contents"][0]["parts"][0]["text"]) for item in sent]
     copy = dict(report)
     assert report_hash({key: value for key, value in copy.items() if key != "sha256"}) == report["sha256"]

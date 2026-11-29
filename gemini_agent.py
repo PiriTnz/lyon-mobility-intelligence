@@ -19,7 +19,7 @@ from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener
 from dotenv import dotenv_values
 from pydantic import Field, ValidationError
 
-from analytical_tools import Executor, TableArgs, ToolContractRejection, declarations
+from analytical_tools import REGISTRY, Executor, TableArgs, ToolContractRejection, declarations
 from assistant import (Answer, Fact, DEFAULT_GEMINI_MODEL, GEMINI_MODELS, GeminiLimit, NoRedirect, StrictModel,
                        format_value, localized, mentioned_transport_modes, normalize)
 from data_catalog import DATA
@@ -491,7 +491,9 @@ TABLE_EXECUTOR_REJECTIONS = {
 }
 
 
-def table_rejection(exc, stage, attempt, model):
+def tool_rejection(name, args, executor, exc, stage, attempt, model):
+    schema = REGISTRY[name][0] if name in REGISTRY else None
+    allowed = TABLE_DIAGNOSTIC_FIELDS if name == "analyze_table" else frozenset(schema.model_fields if schema else ())
     fields = ()
     if isinstance(exc, ValidationError):
         stage = "schema_validation"
@@ -500,7 +502,7 @@ def table_rejection(exc, stage, attempt, model):
         path = [part for part in issue["loc"] if isinstance(part, str)]
         if path:
             nested = ".".join(path[:2])
-            fields = (nested if nested in TABLE_DIAGNOSTIC_FIELDS else path[0],)
+            fields = (nested if nested in allowed else path[0],)
     elif isinstance(exc, ToolContractRejection):
         stage, rule, fields = "contract_validation", exc.rule, exc.fields
     elif stage == "executor":
@@ -511,9 +513,29 @@ def table_rejection(exc, stage, attempt, model):
         fields = (field,)
     else:
         rule = "authorization_denied"
-    fields = sorted({field for field in fields if field in TABLE_DIAGNOSTIC_FIELDS})
+    fields = sorted({field for field in fields if field in allowed})
+    actual = {}
+    for field in fields:
+        key, _, nested = field.partition(".")
+        if not isinstance(args, dict) or key not in args:
+            actual[field] = "missing"
+            continue
+        value = args[key]
+        if nested and isinstance(value, list):
+            actual[field] = sorted({type(item.get(nested)).__name__ if nested in item else "missing"
+                                    for item in value if isinstance(item, dict)})
+        else:
+            actual[field] = type(value).__name__
+    dependency = "not_applicable"
+    if name == "calculate":
+        dependency = {field: ("ready" if isinstance(ref, str) and ref in executor.cells else "unresolved")
+                      for field in ("left", "right") for ref in [args.get(field) if isinstance(args, dict) else None]}
+    expected = ("ordered verified measure-cell references and requested arithmetic operation" if name == "calculate" else
+                "registered tool arguments within the verified request contract")
     return {"stage": stage, "rule": rule, "field": fields[0] if len(fields) == 1 else "unknown",
-            "fields": fields, "attempt": attempt, "model": model}
+            "fields": fields, "attempt": attempt, "model": model, "expected": expected,
+            "actual_structure": actual or type(args).__name__, "dependency_status": dependency,
+            "remediation": "Use the validated contract and completed evidence references."}
 
 
 def call_agent(question, store, selected, history, language, key, model, session_requests, budget,
@@ -628,11 +650,11 @@ def call_agent(question, store, selected, history, language, key, model, session
                 result = executor.run(name, args)
             except (ValidationError, ValueError, OSError, TypeError, KeyError, ArithmeticError) as exc:
                 result = {"error": "Invalid arguments or unavailable data. Inspect the dataset/schema or ask for missing inputs."}
-                if name == "analyze_table":
-                    rejection = table_rejection(exc, rejection_stage, attempts, model)
-                    fields = ",".join(rejection["fields"]) or "unknown"
-                    event("gemini_tool", "rejected",
-                          category=f"{name}:{attempts}:{model}:{rejection['stage']}:{rejection['rule']}:{fields}")
+                safe_name = name if name in tool_names else "unknown"
+                rejection = tool_rejection(safe_name, args, executor, exc, rejection_stage, attempts, model)
+                fields = ",".join(rejection["fields"]) or "unknown"
+                event("gemini_tool", "rejected",
+                      category=f"{safe_name}:{attempts}:{model}:{rejection['stage']}:{rejection['rule']}:{fields}")
                 if attempt_trace is not None:
                     attempt_trace["rejected_tools"] += 1
             if attempt_trace is not None:

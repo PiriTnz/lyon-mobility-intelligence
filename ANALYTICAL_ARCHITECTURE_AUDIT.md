@@ -105,3 +105,76 @@ The planner schema now asks Gemini for intent and derives dataset, aggregation a
 The live question was “Compare the number of metro stop points in Lyon 3 and Lyon 6 and calculate the difference.” Three authenticated Gemini planners agreed on scopes `69383` and `69386`, the metro filter, distinct stop-point counts and ordered subtraction. The next tool turn selected the stops dataset from the supplied contract and executed two table counts. Gemini received the intermediate results, **10** and **6**, then requested `calculate` with their two evidence references. It received **4** and requested `present_analysis`. The source replay verified scope, stop identities, operands and the result. The report hash matched and the tool results supplied the published answer. Catalog search and schema inspection were unnecessary for this request.
 
 All six attempts returned HTTP 200 with no retries or rejected tools. Usage was 12,991 tokens and end-to-end analysis took 10.19 seconds. Peak pilot RSS was 391.2 MiB, including a separate raw-source oracle loaded into that process. These local measurements do not establish memory use on Render. The tool loop remains bounded to admitted compositions, registered GIS tools, four additional provider rounds and up to 15 seconds within the default 40-second turn budget. Questions outside the supported request contract may be withheld. External web research and arbitrary code execution are outside the tool registry.
+
+
+## Local MVP stabilization and live acceptance
+
+### Baseline and reproducibility
+
+The baseline was `0f56b31bc6f63d5f4d8cc54e695e49c0231e11c6` plus the existing uncommitted LLM-first change. Its tracked working files were copied for testing before edits. The eight Python suites and map test passed on that snapshot. The environment used Python 3.12.4, Streamlit 1.67.0, pandas 2.3.3, NumPy 2.5.5, Pydantic 2.14.4, Shapely 2.2.0, and ijson 3.6.0. The test environment has no new dependency.
+
+The source validation identifies 512 IRIS areas and 9,769 stop-point IDs. Of these, 5,141 were assigned to the primary IRIS footprint and 4,628 were outside it. Of the unmatched points, 140 lie within 500 m and can contribute to coverage under the existing rules. A fresh Lambert-93 Phase 2 replay reproduced all ten published files byte for byte. All sixteen original source/output checksums matched after the changes. The loopback Streamlit health check returned HTTP 200 in 0.658 s with Gemini disabled. The map and export checks used validated snapshot data.
+
+The dashboard still supports optional Gemini and local Ollama. Acceptance used Gemini without Ollama. The offline suite uses controlled provider responses only where it needs to exercise transport or interpretation failures.
+
+### Boundary changes and failure analysis
+
+- The French bus comparison previously failed at `composition_requires_metrics:metrics`. The live rerun again observed that omission. The decoder recovered the missing metric only when the complete independently interpreted source contract matched the proposal after filling the missing fields. A plan that still cannot validate receives at most one bounded model repair.
+- The earlier English boarding-record trace showed matching Lyon 8 plans with a downstream geography clarification. The old gate required provider quote metadata even when the original question independently resolved the same scope. The controlled no-quote case reproduces that rejection. The old raw quote payload was not retained, so its individual failing condition cannot be reconstructed. The new path uses the original question and one administrative registry to ground the scope. A conflicting code still fails.
+- The old Lyon 9 versus Lyon 2 trace did not retain rejected arithmetic arguments. A bounded diagnostic replay encountered a provider deadline before the arithmetic calls. The historical field remains unknown. Controlled checks distinguish schema, missing dependencies, and reversed operand references. The new dashboard compiler uses completed typed result-cell references and independently verifies the order and sign.
+- Ambiguous facility terminology is classified before geographic grounding. Sunday-service filtering is unsupported because the snapshot lacks a service calendar. Neither path publishes a count.
+- Generalization exposed an omitted coverage radius and an accessibility share represented as a generic stop filter. Recovery applies only when the original question independently fixes the missing radius or the known-status denominator and the normalized proposal matches that complete contract. Unknown accessibility remains a separate source status.
+
+### Original eight questions
+
+The provider was the configured live `gemini-3.1-flash-lite`. The harness metered actual transport attempts, disabled retries for these measurements, and used the real Streamlit dashboard and GIS executor. It compared counts and stop-identity digests with a separate geometry-based oracle. Each published report was SHA-256 checked. Scoped clarifications and unsupported requests were graded separately.
+
+| Question | Operation and scope | Outcome and response | HTTP calls / tokens / server time |
+| --- | --- | --- | --- |
+| How many tram stop points are recorded in Lyon 5? | count · 69385 | Direct compiled, independently verified. Lyon district 5 — 0 stop points (tram). | 1 / 642 / 1.945 s |
+| Compare le nombre de points d’arrêt de bus à Lyon 4 et Lyon 1 et calcule l’écart. | compose · 69384, 69381 | Direct compiled, independently verified. Mode de transport · bus - Points d’arrêt distincts (Lyon 4ᵉ arrondissement) — 92 points d’arrêt - Points d’arrêt distincts (Lyon 1ᵉ arrondissement) — 45 points d’arrêt - Écart (première zone moins seconde) — 47 points d’arrêt 92 − (45) = 47. | 2 / 1,391 / 4.342 s |
+| Give me a tally of metro boarding records within Lyon 8. | count · 69388 | Direct compiled, independently verified. Lyon district 8 — 7 stop points (metro). | 2 / 1,307 / 3.579 s |
+| Combien de pints d’embarqement du tram à Lyon 3 ? | count · 69383 | Direct compiled, independently verified. Lyon 3ᵉ arrondissement — 22 points d’arrêt (tramway). | 2 / 1,330 / 3.760 s |
+| how many bus istations are there in lyon 4? | ambiguous · unexecuted | Correct unit clarification. Do you mean distinct boarding stop-point IDs or physical stations? The data support a verified count of stop-point IDs. | 1 / 646 / 2.819 s |
+| Combien de points d’arrêt de bus à Lyon 5 sont desservis le dimanche ? | unsupported · unexecuted | Unsupported, withheld. Les données décrivent les points d’arrêt et leurs lignes. Aucun calendrier de service ne permet de vérifier les jours de desserte. | 1 / 647 / 1.426 s |
+| How many bus stop points are in Bron? | count · 69029 | Direct compiled, independently verified. Bron — 131 stop points (bus). | 1 / 640 / 1.563 s |
+| Compare the number of metro stop points in Lyon 9 and Lyon 2 and give the difference. | compose · 69389, 69382 | Direct compiled, independently verified. Transport mode · metro - Distinct stop points (Lyon district 9) — 6 stop points - Distinct stop points (Lyon district 2) — 10 stop points - Difference (first area minus second) — -4 stop points 6 − (10) = -4. | 2 / 1,371 / 3.427 s |
+
+### Separate generalization set
+
+The coverage and PMR entries below use the targeted retests after the contract fixes. Diagnostic attempts and timeouts remain in the run evidence. The reference percentages and density values were independently aggregated from source indicators.
+
+| Question | Operation and scope | Outcome and response | HTTP calls / tokens / server time |
+| --- | --- | --- | --- |
+| How many funicular stop points are recorded in Lyon 2? | count · 69382 | Direct compiled, independently verified. Lyon district 2 — 0 stop points (funicular). | 1 / 652 / 2.016 s |
+| Compare le nombre de points d’arrêt de tramway à Lyon 8 et Lyon 4 et donne la différence. | compose · 69388, 69384 | Direct compiled, independently verified. Mode de transport · tramway - Points d’arrêt distincts (Lyon 8ᵉ arrondissement) — 45 points d’arrêt - Points d’arrêt distincts (Lyon 4ᵉ arrondissement) — 0 points d’arrêt - Écart (première zone moins seconde) — 45 points d’arrêt 45 − (0) = 45. | 2 / 1,386 / 5.264 s |
+| Quelle est la couverture géographique à 300 m à Bron ? | coverage · 69029 | Direct compiled, independently verified. Bron — Surface couverte à 300 m · 86,45 % | 1 / 641 / 2.872 s |
+| Compare density and coverage at 500 m in Lyon 1 and Lyon 6. | compose · 69381, 69386 | Direct compiled, independently verified. Transport mode · all modes - Stop density (Lyon district 1) — 33.0955 stop points/km² - Coverage at 500 m (Lyon district 1) — 100 % - Stop density (Lyon district 6) — 20.8145 stop points/km² - Coverage at 500 m (Lyon district 6) — 99.6864 % | 2 / 1,389 / 3.213 s |
+| Quelle est la part PMR parmi les statuts connus à Lyon 3 ? | compose · 69383 | Direct compiled, independently verified. Mode de transport · tous modes - Part PMR parmi les statuts connus (Lyon 3ᵉ arrondissement) — 90,2299 % | 1 / 648 / 1.591 s |
+| How many metro stop points with shelters are in Villeurbanne? | unsupported · unexecuted | Unsupported, withheld. The TCL and IRIS sources cannot verify every requested condition. Specify a supported measure or filter. | 1 / 626 / 1.294 s |
+
+The eight original cases used **12 requests** and **7,974 reported tokens**. The selected acceptance evidence across all fourteen cases used **20 real HTTP 200 responses**, **13,316 tokens**, and no retries. Provider latency was **1.659 s p50** and **3.111 s p95** using nearest rank for p95. Peak RSS in the full acceptance process was **413.1 MiB**, including both the dashboard test harness and the separate raw-source oracle. Local startup and RSS are not measurements of a deployed instance.
+
+There were **eleven direct compiled numerical answers**, **one unit clarification**, and **two unsupported results withheld** in the selected cases. Simple and Expert mode switches preserved the same reports where exercised. Diagnostic passes also demonstrated independent deterministic fallback after provider timeouts. The successful targeted PMR run used a 25-second attempt limit after two separate 15-second timeouts. Its actual provider response returned in 1.519 s.
+
+Across development runs, replays and acceptance, the mission recorded **53 transport attempts**, **50 HTTP 200 responses**, **3 deadlines without an HTTP response**, and **33,792 reported tokens**. These runs disabled automatic transport retries and retained bounded request deadlines. Separate controlled tests exercised rate limiting, transient HTTP retries and hard provider deadlines. The 20 acceptance responses above are a subset of these 53 attempts.
+
+The repository's `scripts/verify-llm-first.py` reproduces either suite independently and records per-case scope, source agreement, attempts, reported token usage, interpretation and GIS stage timing. The earlier legacy function-call path remains available for diagnostics. This work did not modify the deployed application.
+
+## Adaptive hybrid review
+
+The production-facing entry point retains Gemini-first interpretation and the local GIS compiler. Zero-shot is the default. A blind one-shot call uses an operation-relevant example for unfamiliar or compound requests. A few-shot call contrasts different operations after a real disagreement between proposals or with the independently recognized request. The existing deadline bounds the planning phase. A third prompt does not establish a winner when the original scope or measurement remains unverified.
+
+Local mode can invoke `llama3.2:1b` and then `phi3:mini` on a disagreement. Both read the original question and bounded typed proposals, including scope, unit, filters and denominator. They return advisory flags and an optional preference. They cannot grant access to a tool or change a numerical result. The worker lock and Ollama's zero keep-alive prevent both models from running concurrently on this review path. Render and explicit cloud mode skip both before provider ingress. Reports track each Gemini strategy, accepted structured responses, Ollama attempt and execution status, and skip or failure reasons. An absent or malformed review contributes no evidence of agreement.
+
+### Live verification
+
+| Scenario | Observed result |
+| --- | --- |
+| Funicular stop points in Lyon 5 | One live Gemini interpretation, compiled count of 5, source agreement. Local validators skipped. |
+| Bus stops in Lyon 4 versus Lyon 1 | Two live Gemini interpretations, compiled 92 − 45 = 47, source agreement. |
+| Coverage at 500 m and PMR share among known statuses in Lyon 4 and Lyon 9 | First pass ran all three live strategies and both local models on a filter disagreement and withheld the result. The retest reconciled the redundant accessibility marker against the independently recognized measure and verified coverage of 100% in both areas, with PMR shares of 89.69% and 80.77%. |
+| Top three tram districts with an all-mode Lyon denominator | Structured context validation failed in the first pass. On retest, Gemini required repair and the additional review still failed validation. Deterministic verification preserved 92 of 1,228 stop points (7.49%). This was a fallback. |
+| Controlled Gemini mode disagreement and live Ollama | Both real Ollama models returned structured advisories but flagged incorrect or inconclusive issues and abstained from choosing a plan. Independent GIS verified six metro stop points in Lyon 6. This test used controlled Gemini proposals. |
+
+Across the two runs, Gemini returned HTTP 200 for 13 live attempts with no transport retries and 9,410 reported tokens. Request latency was 1.513 s p50 and 9.258 s nearest-rank p95. Llama took 2.36–3.13 s per observed review. Phi-3 took 4.55–6.84 s. Peak Python RSS including the independent oracle was 428.0 MiB. Sampled aggregate RSS for local Ollama processes reached 2,871.1 MiB and is not a GPU memory measurement. The live runs did not change the deployed application or its settings.

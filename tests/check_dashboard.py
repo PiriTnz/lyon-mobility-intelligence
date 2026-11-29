@@ -263,10 +263,10 @@ def check_french_mode_and_gemini_outage():
 
     for proposed in ("tram", "all"):
         app, answer, attempts, waits = ask([unavailable(), turn(proposed), turn(proposed), turn(proposed)])
-        assert attempts == 4 and waits == [.5]
+        assert attempts == (2 if proposed == "tram" else 4) and waits == [.5]
         assert not answer.fallback_reason
         report = app.session_state["gis_conversation"][-1][5]
-        assert report["consensus_status"] == "consensus"
+        assert report["consensus_status"] == ("single_interpretation" if proposed == "tram" else "consensus")
         assert report["disagreements"] == ([] if proposed == "tram" else ["mode"])
     app, answer, attempts, waits = ask([unavailable() for _ in range(3)])
     assert attempts == 3 and waits == [.5, 1.]

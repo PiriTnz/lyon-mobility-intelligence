@@ -14,10 +14,10 @@ from io import BytesIO
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from assistant import DEFAULT_GEMINI_MODEL, FactStore, GeminiBudget
-from consensus import decode_plan, plan_for, report_hash, run_analysis
+from assistant import DEFAULT_GEMINI_MODEL, FactStore, GeminiBudget, normalize
+from consensus import PlanReview, decode_plan, plan_for, report_hash, run_analysis
 from gemini_agent import AgentFailure, GeminiTiming, call_agent
-from independent_solver import interpret
+from independent_solver import geography, interpret, records
 from provider_io import ProviderDeadline
 from verification import clean_solve, compare, composed_tool_policy, recompute
 
@@ -40,6 +40,7 @@ def ids_in(stops, districts, scope, mode="all"):
 
 
 def evaluate(question, store, locale="en", provider=None, **options):
+    options.setdefault("llm_first", False)
     answer, report = run_analysis(question, store, REFERENCES, ["69386"], locale, cloud=True, provider=provider,
                                   **options)
     assert report["sha256"] == report_hash({k: v for k, v in report.items() if k != "sha256"})
@@ -327,6 +328,12 @@ def check_dynamic_tools(store, stops, districts):
     assert report["tool_execution"]["status"] == "verified"
     assert report["tool_execution"]["used_for_answer"]
     assert report["tool_execution"]["provider_attempts"] == 4 and report["tool_execution"]["rejected_tools"] == 2
+    arithmetic_rejection = next(a["rejection"] for a in report["tool_execution"]["actions"]
+                                if a["tool"] == "calculate" and a["outcome"] == "rejected")
+    assert arithmetic_rejection["stage"] == "contract_validation"
+    assert arithmetic_rejection["rule"] == "arithmetic_contract_mismatch"
+    assert arithmetic_rejection["fields"] == ["left", "right"]
+    assert arithmetic_rejection["dependency_status"] == {"left": "ready", "right": "ready"}
     assert [(a["tool"], a["outcome"]) for a in report["tool_execution"]["actions"]] == [
         ("search_catalog", "executed"), ("read_methodology", "executed"), ("analyze_table", "rejected"),
         ("analyze_table", "executed"), ("analyze_table", "executed"), ("calculate", "rejected"),
@@ -340,6 +347,13 @@ def check_dynamic_tools(store, stops, districts):
                                   agentic=True, agent_transport=transport)
         assert report["consensus_status"] == status and report["tool_execution"]["used_for_answer"]
         assert [fact.value for fact in answer.facts] == expected
+    observed_ids.clear()
+    planner_calls = []
+    answer, report = evaluate(question, store, provider=fixture([plan, plan], planner_calls),
+                              llm_first=True, agentic=True, agent_transport=transport)
+    assert len(planner_calls) == 2 and report["request_contract"]["review_requested"]
+    assert [fact.value for fact in answer.facts] == expected and report["tool_execution"]["used_for_answer"]
+    assert report["tool_execution"]["execution_kind"] == "compiled" and report["tool_execution"]["provider_attempts"] == 0
     observed_ids.clear()
     with patch("consensus.compare_blind", return_value=["simulated independent disagreement"]):
         answer, report = evaluate(question, store, provider=fixture([wrong, wrong, plan], []),
@@ -436,6 +450,248 @@ def check_dashboard():
     print("PASS Simple and Expert share a single verified turn and downloadable report")
 
 
+def check_llm_first(store, stops, districts):
+    q = "Give me a tally of bus boarding records in Lyon 6."
+    expected = len(ids_in(stops, districts, "69386", "bus"))
+    assert interpret(q)[0] == "unsupported"
+    plan = {"operation": "count", "scope": ["69386"], "mode": "bus", "places": ["Lyon 6"],
+            "measure_text": "boarding records", "unit_basis": "stop_points"}
+    calls = []
+
+    def unexpected_tool_request(*_):
+        raise AssertionError("A compiled request must not send GIS tool calls to Gemini")
+
+    def interpret_after_provider(*args, **kwargs):
+        assert calls and calls[0]["question"] == q
+        return interpret(*args, **kwargs)
+
+    with patch("consensus.interpret", side_effect=interpret_after_provider):
+        answer, report = evaluate(q, store, provider=fixture([plan, plan], calls), llm_first=True,
+                                  agentic=True, agent_transport=unexpected_tool_request)
+    assert len(calls) == 2 and report["tool_execution"]["provider_attempts"] == 0
+    assert report["tool_execution"]["execution_kind"] == "compiled"
+    assert [fact.value for fact in answer.facts] == [expected]
+    assert report["tool_execution"]["used_for_answer"] and report["independent_verification"]["status"] == "verified"
+    assert report["request_contract"]["interpretation_path"] == "grounded_provider_review"
+    assert report["validated_parameters"]["scope"] == ["69386"]
+    assert all("interpretation" not in row for row in report["gemini_plans"])
+
+    # Test the normal dashboard entry point with the same unfamiliar request.
+    from streamlit.testing.v1 import AppTest
+    with (patch.dict(os.environ, {"TCL_MODE": "cloud", "GEMINI_API_KEY": "", "TCL_ENABLE_AGENTIC_ANALYSIS": "1"}),
+          patch("simple_dashboard.assistant_provider", return_value=fixture([plan, plan], []))):
+        app = AppTest.from_file(str(ROOT / "dashboard.py"), default_timeout=60).run()
+        app.sidebar.radio(key="dashboard_locale").set_value("🇬🇧 English").run()
+        app.chat_input[0].set_value(q).run()
+        first = app.session_state["gis_conversation_en"][-1][5]
+        assert first["tool_execution"]["used_for_answer"]
+        app.sidebar.selectbox(key="dashboard_mode_en").set_value("Expert mode").run()
+        assert not app.exception and app.get("download_button")
+        assert first == app.session_state["gis_conversation_en"][-1][5]
+        assert first["sha256"] == report_hash({k: v for k, v in first.items() if k != "sha256"})
+
+    from independent_solver import solve_plan
+
+    def mismatched_source(contract):
+        source = solve_plan(contract)
+        source.values[0]["value"] += 1
+        return source
+
+    with patch("consensus.solve_plan", side_effect=mismatched_source):
+        unsafe, rejected = evaluate(q, store, provider=fixture([plan, plan], []), llm_first=True)
+    assert not unsafe.facts and rejected["execution"]["numeric_authority"] == "withheld"
+
+    for locale, question, candidate, truth in (
+        ("en", "Tally the tram stpos within Lyon 7.",
+         {**plan, "mode": "tram", "scope": ["69387"], "places": ["Lyon 7"], "measure_text": "stpos"},
+         len(ids_in(stops, districts, "69387", "tram"))),
+        ("fr", "À Lyon 6, quel est le total des points d’embarquement bus ?",
+         {**plan, "measure_text": "points d’embarquement"}, expected),
+    ):
+        answer, report = evaluate(question, store, locale, provider=fixture([candidate, candidate], []), llm_first=True)
+        assert [fact.value for fact in answer.facts] == [truth], report["request_contract"]
+        assert report["execution"]["numeric_authority"] == "independent_gis"
+
+    for proposal, clarification in (
+        ({"operation": "unsupported", "scope": [], "mode": "bus", "clarification": "unit"}, "unit"),
+        ({**plan, "unit_basis": "unspecified", "measure_text": "bus istation"}, "unit"),
+    ):
+        original = "how many bus istation have in region lyon 6?"
+        sent = []
+        answer, report = evaluate(original, store, provider=fixture([proposal, proposal], sent), llm_first=True)
+        assert sent and not answer.facts and report["request_contract"]["clarification"] == clarification
+        assert "physical stations" in answer.explanation
+
+    for question, plans in (
+        (q, [{**plan, "scope": ["69385"]}]*2),
+        (q, [plan, {**plan, "scope": ["69385"]}, plan]),
+        (q, [{**plan, "places": ["Lyon 5"]}]*2),
+        (q, [{**plan, "mode": "all"}]*2),
+        ("Tally bus boarding records during the weekend in Lyon 6.", [plan]*2),
+        ("Tally wheelchair-accessible bus boarding records in Lyon 6.", [plan]*2),
+    ):
+        answer, report = evaluate(question, store, provider=fixture(plans, []), llm_first=True)
+        assert not answer.facts and report["execution"]["numeric_authority"] == "withheld", question
+    sent = []
+    answer, report = evaluate("Count physical bus stations in Lyon 6.", store,
+                              provider=fixture([{**plan, "unit_basis": "physical_facilities"}], sent),
+                              llm_first=True)
+    assert len(sent) == 1 and not answer.facts and "separate dataset" in answer.explanation
+
+    q = "How many bus stop points are in Lyon 6?"
+    sent = []
+    answer, report = evaluate(q, store, provider=fixture([plan], sent), llm_first=True)
+    assert len(sent) == 1 and not report["request_contract"]["review_requested"]
+    assert [fact.value for fact in answer.facts] == [expected]
+    sent = []
+    answer, report = evaluate(q, store, provider=fixture([ProviderDeadline("fixture")], sent), llm_first=True)
+    assert len(sent) == 1 and [fact.value for fact in answer.facts] == [expected]
+    assert report["execution"]["numeric_authority"] == "independent_gis"
+    print("PASS provider-first routing, adaptive review, grounded tools, multilingual intent and safe holdback")
+
+
+def check_mvp_contract(store, stops, districts):
+    data = records("indicators")
+    for alias in ("lyon 8", "lyon 8e", "lyon 8eme", "lyon 8th arrondissement", "8th arrondissement of lyon",
+                  "lyon arrondissement 8", "69388"):
+        assert geography(alias, data) == ("ok", ("69388",)), alias
+    assert geography("lyon 69008", data) == ("postal_scope", ())
+    assert geography("postal code 69388", data) == ("postal_scope", ())
+    assert geography("lyon 69029", data) == ("postal_scope", ())
+    assert geography("bron", data) == ("ok", ("69029",))
+    assert geography("690290101", data) == ("ok", ("690290101",))
+    assert geography("699999999", data) == ("unknown", ())
+    aliases = {}
+    for row in data:
+        name = normalize(row["iris_name"])
+        if len(name) > 4:
+            aliases.setdefault(name, set()).add(row["iris_code"])
+    assert any(geography(name, data)[0] == "ambiguous" for name, ids in aliases.items() if len(ids) > 1)
+
+    question = "Compare the number of tram stop points in Lyon 8 and Lyon 4 and give the difference."
+    scopes = ["69388", "69384"]
+    left, right = (len(ids_in(stops, districts, scope, "tram")) for scope in scopes)
+    partial_plan = {"operation": "compose", "scope": scopes, "mode": "tram"}
+    calls = []
+    result, report = evaluate(question, store, provider=fixture([partial_plan]*2, calls), llm_first=True, agentic=True)
+    assert len(calls) == 2 and [f.value for f in result.facts] == [left, right, left-right]
+    assert all(row["normalization"] == "composition_metrics_from_source_contract" for row in report["gemini_plans"])
+    assert report["tool_execution"]["execution_kind"] == "compiled"
+    assert report["tool_execution"]["provider_attempts"] == 0 and report["tool_execution"]["used_for_answer"]
+    assert "Lyon district 8" in result.explanation and f"{left} − ({right})" in result.explanation
+
+    question = "Quelle est la couverture à 500 m à Villeurbanne ?"
+    plan = {"operation": "coverage", "scope": ["69266"], "mode": "all"}
+    sent = []
+    result, report = evaluate(question, store, "fr", provider=fixture([plan], sent), llm_first=True, agentic=True)
+    commune = [row for row in data if row["insee"] == "69266"]
+    reference = 100 * sum(float(row["covered_500m_km2"]) for row in commune) / sum(float(row["area_km2"]) for row in commune)
+    assert len(sent) == 1 and report["tool_execution"]["used_for_answer"]
+    assert report["gemini_plans"][0]["normalization"] == "coverage_radius_from_source_contract"
+    assert math.isclose(result.facts[0].value, reference)
+
+    question = "Quelle est la part PMR parmi les statuts connus à Lyon 8 ?"
+    plan = {"operation": "compose", "scope": ["69388"], "mode": "all", "metrics": ["pmr_share"]}
+    sent = []
+    result, report = evaluate(question, store, "fr", provider=fixture([plan], sent), llm_first=True, agentic=True)
+    assert len(sent) == 1 and result.facts and report["tool_execution"]["used_for_answer"]
+    assert report["independent_verification"]["status"] == "verified"
+    alternate = {**plan, "operation": "share", "metrics": [], "filters": ["accessibility"]}
+    result, report = evaluate(question, store, "fr", provider=fixture([alternate], []), llm_first=True, agentic=True)
+    assert result.facts and report["tool_execution"]["used_for_answer"]
+    assert report["gemini_plans"][0]["normalization"] == "known_accessibility_denominator_from_source_contract"
+    result, report = evaluate("Quelle est la part PMR parmi tous les arrêts à Lyon 8 ?", store, "fr",
+                              provider=fixture([alternate], []), llm_first=True, agentic=True)
+    assert not result.facts and report["execution"]["numeric_authority"] == "withheld"
+
+    question = "How many tram stop points are recorded in Lyon 4?"
+    plan = {"operation": "count", "scope": ["69384"], "mode": "tram"}
+    sent = []
+    result, report = evaluate(question, store, provider=fixture([{}, plan], sent), llm_first=True, agentic=True)
+    assert len(sent) == 2 and "repair" in sent[1]
+    assert report["gemini_plans"][0]["repair_attempted"] and [f.value for f in result.facts] == [right]
+    sent = []
+    result, report = evaluate(question, store, provider=fixture([{}, {}], sent), llm_first=True, agentic=True)
+    assert len(sent) == 2 and not result.facts and report["request_contract"]["clarification"] == "measure"
+
+    question = "Give me a tally of bus boarding records in Lyon 6."
+    proposal = {"operation": "count", "scope": ["69386"], "mode": "bus", "measure_text": "boarding records",
+                "unit_basis": "stop_points"}
+    result, report = evaluate(question, store, provider=fixture([proposal]*2, []), llm_first=True, agentic=True)
+    assert report["tool_execution"]["used_for_answer"]
+    assert [f.value for f in result.facts] == [len(ids_in(stops, districts, "69386", "bus"))]
+    question = "How many bus istations are there in Lyon 6?"
+    result, report = evaluate(question, store, provider=fixture([proposal], []), llm_first=True, agentic=True)
+    assert not result.facts and report["request_contract"]["clarification_category"] == "metric_ambiguity"
+    assert "physical stations" in result.explanation
+    print("PASS canonical geography, postal distinction, compiled operand order, schema recovery and one repair")
+
+
+def check_adaptive_hybrid(store, stops, districts):
+    question = "How many metro stop points are recorded in Lyon 6?"
+    expected = len(ids_in(stops, districts, "69386", "metro"))
+    good = {"operation": "count", "scope": ["69386"], "mode": "metro"}
+    wrong = {**good, "mode": "all"}
+    reviewer_calls = []
+
+    def reviewer(model, original, rows):
+        assert original == question and [row["agent"] for row in rows] == list("ABC")
+        reviewer_calls.append(model)
+        if model == "llama3.2:1b":
+            raise ProviderDeadline("fixture")
+        # An advisory preference for the wrong plan cannot change the verified count.
+        return PlanReview(verdict="consistent", preferred_agent="A")
+
+    provider_calls = []
+    answer, report = run_analysis(question, store, (), (), "en", agentic=True, local_reviews=True, reviewer=reviewer,
+                                  provider=fixture([wrong, good, good], provider_calls))
+    assert [len(request["examples"]) for request in provider_calls] == [0, 1, 3]
+    examples = provider_calls[2]["examples"]
+    assert len({example["plan"]["operation"] for example in examples}) >= 2
+    assert reviewer_calls == ["llama3.2:1b", "phi3:mini"]
+    assert report["consensus_status"] == "partial_disagreement"
+    assert report["hybrid_review"] == {"disagreement_detected": True, "advisory_only": True, "local_reviews_parsed": 1}
+    assert [row["status"] for row in report["model_participation"]["local"]] == ["unavailable", "ok"]
+    assert report["local_reviews"][0]["reason"] == "deadline"
+    assert [fact.value for fact in answer.facts] == [expected]
+    assert report["independent_verification"]["independent_disagreement"] == []
+    assert report["sha256"] == report_hash({k: v for k, v in report.items() if k != "sha256"})
+
+    def unavailable(*_):
+        raise ProviderDeadline("fixture")
+
+    answer, report = run_analysis(question, store, (), (), "en", agentic=True, local_reviews=True,
+                                  reviewer=unavailable, provider=fixture([wrong, good, good], []))
+    assert report["hybrid_review"]["disagreement_detected"] and not report["hybrid_review"]["local_reviews_parsed"]
+    assert all(row["status"] == "unavailable" for row in report["local_reviews"])
+    assert report["consensus_status"] == "partial_disagreement"
+    assert [fact.value for fact in answer.facts] == [expected]
+
+    def unexpected(*_):
+        raise AssertionError("Local models must be skipped on Render")
+
+    with patch.dict(os.environ, {"RENDER": "true"}):
+        answer, report = run_analysis(question, store, (), (), "en", agentic=True, local_reviews=True,
+                                      reviewer=unexpected, provider=fixture([wrong, good, good], []))
+    assert all(row["status"] == "skipped" and row["reason"] == "cloud_mode" for row in report["local_reviews"])
+    assert [fact.value for fact in answer.facts] == [expected]
+    answer, report = run_analysis(question, store, (), (), "en", local_reviews=True, reviewer=unexpected,
+                                  provider=fixture([good], []))
+    assert all(row["reason"] == "no_disagreement" for row in report["local_reviews"])
+    assert [row["status"] for row in report["model_participation"]["gemini"]] == ["ok", "skipped", "skipped"]
+    assert report["consensus_status"] == "single_interpretation"
+    question = "Compare coverage at 500 m and PMR share among known statuses in Lyon 4 and Lyon 9."
+    plan = plan_for(interpret(question)[1]).model_dump()
+    redundant = {**plan, "filters": ["accessibility"]}
+    result, report = evaluate(question, store, provider=fixture([plan, redundant], []), llm_first=True, agentic=True)
+    assert len(result.facts) == 4 and report["consensus_status"] == "consensus"
+    assert report["gemini_plans"][1]["normalization"] == "accessibility_already_part_of_verified_measure"
+    blocked = {**plan, "filters": ["accessibility", "time_window"]}
+    result, report = evaluate(question, store, provider=fixture([blocked], []), llm_first=True, agentic=True)
+    assert not result.facts and report["execution"]["numeric_authority"] == "withheld"
+    print("PASS adaptive three-strategy disagreement, advisory local review, missing reviewer and Render guard")
+
+
 if __name__ == "__main__":
     started = monotonic()
     stops, districts, indicators = oracle()
@@ -447,5 +703,8 @@ if __name__ == "__main__":
     check_analytical_scope(store, stops, districts)
     check_dynamic_tools(store, stops, districts)
     check_table_rejection_diagnostics(store)
+    check_llm_first(store, stops, districts)
+    check_mvp_contract(store, stops, districts)
+    check_adaptive_hybrid(store, stops, districts)
     check_dashboard()
     print(f"Composable GIS suite completed in {monotonic()-started:.3f} seconds")

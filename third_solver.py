@@ -106,16 +106,11 @@ def solve_blind(request, seconds=8):
         if not areas and re.search(r"\b(?:this iris|selected area|cet iris|selectionne)\b", q):
             areas = request.selected
         if not areas:
-            names = {}
-            for item in indicators:
-                label = text_key(item["iris_name"])
-                if len(label) > 4 and re.search(rf"\b{re.escape(label)}\b", q):
-                    names.setdefault(label, set()).add(item["iris_code"])
-            if names:
-                best = names[max(names, key=len)]
-                if len(best) != 1:
-                    return finish("ambiguous", datasets=used)
-                areas = tuple(best)
+            from independent_solver import geography
+
+            state, areas = geography(q, indicators)
+            if state not in {"ok", "unspecified"}:
+                return finish(state, datasets=used)
         if not set(areas) <= ids | districts:
             return finish("unknown", datasets=used)
         mode_words = mentioned_transport_modes(q)

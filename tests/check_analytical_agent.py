@@ -309,13 +309,13 @@ def check_streamlit():
         patch.dict(os.environ, {"GEMINI_API_KEY": "mock-not-a-real-credential"}),
         patch("gemini_agent.build_opener") as opener,
     ):
-        opener.return_value.open.side_effect = [BytesIO(json.dumps(turn).encode()) for _ in range(3)]
+        opener.return_value.open.side_effect = [BytesIO(json.dumps(turn).encode())]
         app = AppTest.from_file(str(ROOT / "dashboard.py"), default_timeout=60).run()
         app.sidebar.radio(key="dashboard_locale").set_value("🇬🇧 English").run()
         app.chat_input[0].set_value("How many recorded tram boarding points are in Lyon 2?").run()
-        assert not app.exception and opener.return_value.open.call_count == 3
+        assert not app.exception and opener.return_value.open.call_count == 1
         _, result, _, _, _, report = app.session_state["gis_conversation_en"][-1]
-        assert report["consensus_status"] == "consensus"
+        assert report["consensus_status"] == "single_interpretation"
         assert result.verification["status"] == "verified" and [f.value for f in result.facts] == [10]
     app.sidebar.radio(key="simple_page_en").set_value("Graph & Model Explorer").run()
     assert not app.exception
