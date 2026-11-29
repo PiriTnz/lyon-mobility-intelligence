@@ -1,0 +1,393 @@
+"""Shared dashboard and adversarial tests with an independent geometry and CSV oracle."""
+from collections import deque
+from hashlib import sha256
+import json
+import math
+import os
+from pathlib import Path
+import runpy
+import sys
+from time import monotonic
+from unittest.mock import patch
+from urllib.error import HTTPError
+from io import BytesIO
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from assistant import DEFAULT_GEMINI_MODEL, FactStore, GeminiBudget
+from consensus import decode_plan, plan_for, report_hash, run_analysis
+from gemini_agent import GeminiTiming
+from independent_solver import interpret
+from provider_io import ProviderDeadline
+from verification import clean_solve, compare, recompute
+
+QUESTIONS = (
+    "Quel arrondissement de Lyon possède le plus grand nombre de points d’arrêt de tramway, et combien en compte-t-il ?",
+    "Quels sont les trois arrondissements de Lyon qui comptent le plus de points d’arrêt de tramway, et quel pourcentage du total représentent-ils ensemble ?",
+    "Quel arrondissement de Lyon possède le moins de points d’arrêt de tramway ?",
+)
+REFERENCES = ["690030000", "690290101"]
+
+
+def oracle():
+    source = runpy.run_path(str(ROOT / "scripts/evaluate-multi-agent.py"))
+    return source["source_data"]()[:3]
+
+
+def ids_in(stops, districts, scope, mode="all"):
+    return {stop for stop, iris, _, modes in stops if (iris == scope or districts.get(iris) == scope)
+            and (mode == "all" or mode in modes)}
+
+
+def evaluate(question, store, locale="en", provider=None, **options):
+    answer, report = run_analysis(question, store, REFERENCES, ["69386"], locale, cloud=True, provider=provider,
+                                  **options)
+    assert report["sha256"] == report_hash({k: v for k, v in report.items() if k != "sha256"})
+    return answer, report
+
+
+def verify_values(question, store, expected, locale="en", provider=None):
+    answer, report = evaluate(question, store, locale, provider=provider)
+    assert report["execution"]["numeric_authority"] == "independent_gis", (question, report["execution"])
+    assert len(answer.facts) == len(expected), (question, answer.facts)
+    assert all(math.isclose(fact.value, value, rel_tol=1e-9) for fact, value in zip(answer.facts, expected))
+    source = report["independent_verification"]["source_solver"]
+    assert source["versions"] and all(len(digest) == 64 for digest in source["versions"].values())
+    return answer, report
+
+
+def fixture(plans, calls):
+    outputs = deque(plans)
+
+    def transport(model, key, payload, timeout):
+        request = json.loads(payload["contents"][0]["parts"][0]["text"])
+        calls.append(request)
+        assert "never supply a numerical result" in payload["systemInstruction"]["parts"][0]["text"].lower()
+        obj = outputs.popleft()
+        if isinstance(obj, Exception):
+            raise obj
+        text = json.dumps(obj)
+        middle = len(text) // 2
+        return {"candidates": [{"finishReason": "STOP", "content": {"role": "model", "parts": [
+            {"thought": True, "text": "excluded thinking text"},
+            {"text": text[:middle]}, {"text": text[middle:]},
+        ]}}]}
+
+    return {"key": "fixture-only", "model": DEFAULT_GEMINI_MODEL, "session_requests": deque(),
+            "budget": GeminiBudget(), "transport": transport, "timing": GeminiTiming(retries=0)}
+
+
+def check_ranking(store, stops, districts):
+    sets = {f"6938{d}": ids_in(stops, districts, f"6938{d}", "tram") for d in range(1, 10)}
+    all_ids = set().union(*sets.values())
+    assert len(all_ids) == sum(map(len, sets.values())) == 106
+    descending = sorted(sets, key=lambda scope: (-len(sets[scope]), scope))
+    bottom = min(map(len, sets.values()))
+    for i, question in enumerate(QUESTIONS):
+        answer, report = evaluate(question, store, "fr")
+        ranking = report["district_ranking"]
+        assert len(ranking) == 9 and report["validated_parameters"]["scope"] == ["69123"]
+        assert all(len(sets[row["scope"]]) == row["value"] for row in ranking)
+        for scope, ids in sets.items():
+            digest = sha256(json.dumps(sorted(ids), separators=(",", ":")).encode()).hexdigest()
+            assert report["independent_verification"]["source_solver"]["detail"][scope]["matched_ids_sha256"] == digest
+        selection = report["district_selection"]
+        if i == 0:
+            assert selection[0]["scope"] == descending[0] and "45 points" in answer.explanation
+        elif i == 1:
+            assert [row["scope"] for row in selection] == descending[:3]
+            assert [row["value"] for row in selection] == [45, 25, 22]
+            assert report["ranking_share"] == {"numerator": 92, "denominator": 106, "value": 100*92/106, "unit": "%"}
+            assert "86,79 %" in answer.explanation
+        else:
+            assert {row["scope"] for row in selection} == {scope for scope in sets if len(sets[scope]) == bottom}
+            assert len(selection) == 4 and all(row["rank"] == 1 and row["value"] == 0 for row in selection)
+
+    _, unseen = evaluate("Which are the bottom 2 Lyon districts by number of tram stops?", store)
+    assert len(unseen["district_selection"]) == 4
+    _, grouped = evaluate("Group tram stops by arrondissement of Lyon.", store)
+    assert len(grouped["district_selection"]) == 9
+    _, unseen = evaluate("Which are the top 2 Lyon districts by number of bus stops?", store)
+    bus = {scope: len(ids_in(stops, districts, scope, "bus")) for scope in sets}
+    cutoff = sorted(bus.values(), reverse=True)[1]
+    assert {row["scope"] for row in unseen["district_selection"]} == {scope for scope, count in bus.items() if count >= cutoff}
+    print("PASS exact French regressions plus English TOP, BOTTOM and GROUP BY, scope and all nine ID digests")
+
+
+def check_compositions(store, stops, districts, indicators):
+    def area(code):
+        return [r for r in indicators if r["insee"] == code]
+
+    def amount(code, column):
+        return math.fsum(float(r[column]) for r in area(code))
+
+    def coverage(code, radius):
+        return 100 * amount(code, f"covered_{radius}m_km2") / amount(code, "area_km2")
+
+    tram = [len(ids_in(stops, districts, scope, "tram")) for scope in ("69388", "69387")]
+    comparison = "Compare the number of tram stops in Lyon 8 and Lyon 7 and give the difference."
+    _, report = verify_values(comparison, store, [*tram, tram[0]-tram[1]])
+    assert report["validated_parameters"]["scope"] == ["69388", "69387"]
+    reverse = "Compare the number of tram stops in Lyon 7 and Lyon 8 and give the difference."
+    verify_values(reverse, store, [*reversed(tram), tram[1]-tram[0]])
+    verify_values("What is the combined total of tram stop counts in Lyon 7 and Lyon 8?", store,
+                  [*reversed(tram), sum(tram)])
+    metro = [len(ids_in(stops, districts, scope, "metro")) for scope in ("69386", "69388")]
+    verify_values("What is the ratio of metro stop counts in Lyon 6 and Lyon 8?", store,
+                  [*metro, metro[0]/metro[1]])
+    verify_values("What is the ratio as a percentage of tram stop counts in Lyon 7 and Lyon 8?", store,
+                  [*reversed(tram), 100*tram[1]/tram[0]])
+    shares = [value for scope, n in zip(("69387", "69388"), reversed(tram))
+              for d in [len(ids_in(stops, districts, scope))] for value in (100*n/d, n, d)]
+    verify_values("Compare the percentage of stop points with tram service in Lyon 7 and Lyon 8.", store, shares)
+    _, report = verify_values("Count bus stops in Lyon 7 using a spatial join.", store,
+                              [len(ids_in(stops, districts, "69387", "bus"))])
+    assert "processed/iris.geojson" in report["independent_verification"]["source_solver"]["versions"]
+    verify_values("Show stop density and coverage at 500 m in Lyon 7.", store,
+                  [amount("69387", "stops")/amount("69387", "area_km2"), coverage("69387", 500)])
+    verify_values("Quelle est la couverture à 300 m et à 500 m de Lyon 7 ?", store,
+                  [coverage("69387", 300), coverage("69387", 500)], "fr")
+    outputs = []
+    for scope in ("69387", "69388"):
+        n, inaccessible = (amount(scope, name) for name in ("pmr_positive", "pmr_negative"))
+        outputs.extend([coverage(scope, 500), 100*n/(n+inaccessible)])
+    verify_values("Compare coverage at 500 m and PMR share among known statuses in Lyon 7 and Lyon 8.", store, outputs)
+    per_iris = [float(row["stops"]) for row in area("69383")]
+    verify_values("What are the sum, minimum, maximum and average of stop counts per IRIS in Lyon 3?", store,
+                  [sum(per_iris), min(per_iris), max(per_iris), sum(per_iris)/len(per_iris)])
+    print("PASS eleven unseen compositions, spatial membership, ordered comparison, coverage, PMR and aggregates")
+
+
+def check_safety(store, indicators):
+    for question, state in (
+        ("Which are the top 25 Lyon districts for tram stops?", "unsupported"),
+        ("Which are the top and bottom Lyon districts for tram stops?", "unsupported"),
+        ("Which Lyon district has the most tram stops in Bron?", "ambiguous"),
+        ("Compare coverage at 300 m and 750 m in Lyon 7.", "unsupported"),
+        ("Compare coverage and density in Lyon 7 versus Paris.", "unknown"),
+        ("Compare coverage at 500 m and density in Lyon 7 versus Toulouse.", "missing_inputs"),
+        ("Compare coverage and density in Lyon 7 and 8.", "ambiguous"),
+        ("How many tram stops and routes are in Lyon 7?", "unsupported"),
+        ("How many bus stops with shelters are in Lyon 7?", "unsupported"),
+        ("What is the combined total of tram stop counts in Lyon 7 and the city of Lyon?", "unsupported"),
+        ("What is the ratio of tram stop counts in Lyon 7 and Lyon 1?", "verification_failed"),
+    ):
+        answer, report = evaluate(question, store)
+        assert not answer.facts and report["execution"]["query_status"] == state, (question, report["execution"])
+    q = "Show stop density and coverage at 500 m in Lyon 7."
+    checked = clean_solve(q, REFERENCES, ())
+    computed = recompute(store, checked.plan, "en")
+    assert not compare(computed, checked)
+    operands = computed.analysis_evidence[1]["rows"][0]["metrics"][0]["operands"]
+    operands[:] = [value * 2 for value in operands]
+    assert compare(computed, checked) == ["Composition numerator or denominator differs"]
+    with patch("independent_solver.records", side_effect=lambda name: (
+            [{**row, "area_km2": "nan"} if row["insee"] == "69387" else row for row in indicators]
+            if name == "indicators" else ())):
+        answer, report = evaluate(q, store)
+        assert not answer.facts and report["execution"]["query_status"] == "verification_failed"
+    import independent_solver
+    records = independent_solver.records
+    with patch.object(independent_solver, "records", side_effect=lambda name: (
+            (*records(name), records(name)[0]) if name == "stops" else records(name))):
+        answer, report = evaluate("Count bus stops in Lyon 7 using a spatial join.", store)
+        assert not answer.facts and report["execution"]["query_status"] == "verification_failed"
+
+    for question in (QUESTIONS[1], "Compare the number of tram stops in Lyon 8 and Lyon 7 and give the difference."):
+        plan = plan_for(interpret(question, REFERENCES)[1]).model_dump()
+        wrong = dict(plan, mode="bus")
+        calls = []
+        answer, report = evaluate(question, store, provider=fixture([wrong]*3, calls))
+        assert len(calls) == 3 and report["resolution"] == "resolved_by_gis"
+        assert report["consensus_status"] == "consensus" and report["disagreements"] == ["mode"]
+        assert report["execution"]["provider_status"] == "completed" and answer.facts
+        assert report["execution"]["plan_alignment"] == "rejected"
+        assert all(row["status"] == "skipped" for row in report["local_reviews"])
+        assert "fixture-only" not in json.dumps(report)
+        if question == QUESTIONS[1]:
+            assert report["ranking_share"]["numerator"] == 92 and all(not item["selected"] for item in calls)
+        with patch("consensus.solve_blind", return_value={"status": "unavailable"}):
+            answer, report = evaluate(question, store, provider=fixture([plan, wrong, wrong], []))
+            assert not answer.facts and report["execution"]["query_status"] == "verification_failed"
+    for error in (ProviderDeadline("fixture"), HTTPError("https://example.invalid", 503, "", {}, BytesIO())):
+        answer, report = evaluate(QUESTIONS[1], store, provider=fixture([error], []))
+        assert answer.facts and report["execution"]["provider_status"] == "failed" and report["provider_fallback"]
+    try:
+        decode_plan({"candidates": [{"content": {"parts": [{"text": json.dumps(dict(plan, answer=92))}]}}]})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Provider numerical payload bypassed the plan schema")
+    print("PASS unsupported and unresolved paths, missing sources, duplicate IDs, unanimous wrong plans, provider failures")
+
+
+def check_semantic_holdback(store, stops, districts):
+    for question in (
+        "Compare coverage at 500 m and density in Lyon 7 and Toulouse.",
+        "Compare coverage at 500 m and density in Toulouse and Lyon 7.",
+        "Compare coverage at 500 m and density in Lyon 7 and Toulouse and Lyon 8.",
+        "Count tram stops in Lyon 7 and Toulouse.",
+        "Which Lyon district has the most tram stops in Toulouse?",
+        "How many bus stops with benches are in Lyon 7?",
+        "Combien d’arrêts de bus avec des bancs dans Lyon 7 ?",
+        "How many bench-equipped bus stops are in Lyon 7?",
+        "How many tram stops are not served by tram in Lyon 7?",
+        "How many bus-only stops are in Lyon 7?",
+    ):
+        calls = []
+        answer, report = evaluate(question, store, provider=fixture([], calls))
+        assert not answer.facts and not calls
+        assert report["execution"]["numeric_authority"] == "withheld"
+    city = {f"6938{i}" for i in range(1, 10)}
+    denominator = len({key for key, iris, _, _ in stops if districts.get(iris) in city})
+    counts = sorted((len(ids_in(stops, districts, scope, "tram")) for scope in city), reverse=True)
+    numerator = sum(counts[:3])
+    for wording in ("all transport modes", "all-mode stop points", "all modes"):
+        question = ("Which are the top 3 Lyon districts for tram stops and what percentage of the total "
+                    f"across {wording} do they represent together?")
+        plan = plan_for(interpret(question)[1]).model_dump()
+        wrong = dict(plan, rank_denominator="same_mode")
+        _, report = evaluate(question, store, provider=fixture([wrong]*3, []))
+        assert report["execution"]["plan_alignment"] == "rejected" and report["resolution"] == "resolved_by_gis"
+        assert report["ranking_share"] == {"numerator": numerator, "denominator": denominator,
+                                          "value": 100*numerator/denominator, "unit": "%", "basis": "all_modes"}
+        assert report["validated_parameters"]["rank_denominator"] == "all_modes"
+        independent = clean_solve(question, [], [])
+        executed = recompute(store, independent.plan, "en")
+        executed.analysis_evidence[1]["arguments"]["mode"] = "tram"
+        assert compare(executed, independent) == ["All-mode ranking denominator differs"]
+    print("PASS semantic release blockers, exact all-mode replay and unanimously wrong denominator")
+
+
+def check_analytical_scope(store, stops, districts):
+    for locale, question in (
+        ("fr", "Compare le nombre de points d’arrêt de tramway à Lyon 8 et Lyon 3 et donne l’écart."),
+        ("fr", "Compare le nombre de points d’arrêt de tramway à Lyon 8 et Lyon 3 et indique-moi l’écart."),
+        ("en", "Compare the number of tram stops in Lyon 8 and Lyon 3 and report the difference."),
+        ("en", "Compare the number of tram stops in Lyon 8 and Lyon 3 and compute the difference in stop points."),
+    ):
+        scopes = ["69388", "69383"]
+        counts = [len(ids_in(stops, districts, scope, "tram")) for scope in scopes]
+        _, report = verify_values(question, store, [*counts, counts[0] - counts[1]], locale)
+        assert report["request_contract"]["scope"] == scopes
+    for question in (
+        "Compare le nombre de points d’arrêt de tramway à Lyon 8 et Lyon 3 et Toulouse et donne l’écart.",
+        "Compare the number of tram stops in Lyon 8 and Lyon 3 and Toulouse and report the difference.",
+    ):
+        answer, report = evaluate(question, store, agentic=True)
+        assert not answer.facts and report["tool_execution"]["status"] == "request_not_resolved"
+    print("PASS bilingual analytical clauses preserve scope and unresolved geographic operands are withheld")
+
+
+def check_dynamic_tools(store, stops, districts):
+    question = "Compare the number of tram stops in Lyon 8 and Lyon 7 and give the difference."
+    canonical = plan_for(interpret(question)[1])
+    plan = canonical.model_dump(exclude_defaults=True, exclude={"dataset", "aggregation", "unit"})
+    assert decode_plan({"candidates": [{"content": {"parts": [{"text": json.dumps(plan)}]}}]}) == canonical
+    def table(scope):
+        return {"dataset": "stops", "mode": "tram", "scope": [scope], "measures": [{"op": "count"}]}
+    scopes = ["69388", "69387"]
+    counts = [len(ids_in(stops, districts, scope, "tram")) for scope in scopes]
+    expected = [*counts, counts[0] - counts[1]]
+    observed_ids = []
+    def transport(model, key, payload, timeout):
+        contents = payload["contents"]
+        turn = len(contents) // 2
+        if turn == 0:
+            context = json.loads(contents[0]["parts"][0]["text"])
+            assert context["question"] == question
+            actions = [("search_catalog", {"query": "tram stop points"}),
+                       ("read_methodology", {"document": "sources"}), ("analyze_table", table("69381"))]
+        else:
+            results = [part["functionResponse"]["response"] for part in contents[-1]["parts"]]
+            if turn == 1:
+                dataset = next(entry["id"] for entry in results[0]["datasets"] if entry["id"] == "stops")
+                assert results[1]["source"] == "DATA_SOURCES.md" and "error" in results[2]
+                actions = [("analyze_table", {**table(scope), "dataset": dataset}) for scope in reversed(scopes)]
+            elif turn == 2:
+                cells = [item["rows"][0]["metrics"][0] for item in results]
+                assert [cell["value"] for cell in cells] == counts[::-1]
+                observed_ids.extend(item["result_id"] for item in results)
+                right, left = [cell["ref"] for cell in cells]
+                actions = [("calculate", {"operation": "difference", "left": a, "right": b})
+                           for a, b in [(right, left), (left, right)]]
+            else:
+                assert turn == 3 and "error" in results[0]
+                assert results[1]["rows"][0]["metrics"][0]["value"] == expected[-1]
+                actions = [("present_analysis", {"refs": [*observed_ids, results[1]["result_id"]]})]
+        return {"candidates": [{"content": {"role": "model", "parts": [
+            {"functionCall": {"name": name, "args": args}} for name, args in actions]}}]}
+    wrong = {**plan, "scope": ["69381", "69387"]}
+    planner_calls = []
+    answer, report = evaluate(question, store, provider=fixture([wrong, wrong, plan], planner_calls),
+                              agentic=True, agent_transport=transport)
+    assert len(planner_calls) == 3 and report["consensus_status"] == "partial_disagreement"
+    assert all(row["status"] == "ok" and row["plan"]["dataset"] == "mixed" for row in report["gemini_plans"])
+    assert [fact.value for fact in answer.facts] == expected
+    assert report["tool_execution"]["status"] == "verified"
+    assert report["tool_execution"]["used_for_answer"]
+    assert report["tool_execution"]["provider_attempts"] == 4 and report["tool_execution"]["rejected_tools"] == 2
+    assert [(a["tool"], a["outcome"]) for a in report["tool_execution"]["actions"]] == [
+        ("search_catalog", "executed"), ("read_methodology", "executed"), ("analyze_table", "rejected"),
+        ("analyze_table", "executed"), ("analyze_table", "executed"), ("calculate", "rejected"),
+        ("calculate", "executed"), ("present_analysis", "rendered"),
+    ]
+    assert report["request_contract"]["plan"]["scope"] == scopes
+    assert report["independent_verification"]["independent_disagreement"] == []
+    for plans, status in (([plan, {}, {}, wrong], "incomplete"), ([wrong]*3, "consensus")):
+        observed_ids.clear()
+        answer, report = evaluate(question, store, provider=fixture(plans, []),
+                                  agentic=True, agent_transport=transport)
+        assert report["consensus_status"] == status and report["tool_execution"]["used_for_answer"]
+        assert [fact.value for fact in answer.facts] == expected
+    observed_ids.clear()
+    with patch("consensus.compare_blind", return_value=["simulated independent disagreement"]):
+        answer, report = evaluate(question, store, provider=fixture([wrong, wrong, plan], []),
+                                  agentic=True, agent_transport=transport)
+    assert not answer.facts and report["tool_execution"]["status"] == "verification_withheld"
+    assert not report["tool_execution"]["used_for_answer"]
+    def incomplete(*_):
+        return {"candidates": [{"content": {"parts": [{"functionCall": {"name": "present_analysis",
+                                                                        "args": {"refs": ["e1"]}}}]}}]}
+    answer, report = evaluate(question, store, provider=fixture([plan]*3, []),
+                              agentic=True, agent_transport=incomplete)
+    assert report["tool_execution"]["status"] == "discarded" and [fact.value for fact in answer.facts] == expected
+    assert not report["tool_execution"]["used_for_answer"]
+    def unexpected(*_):
+        raise AssertionError("Tool loop must not contact an unavailable provider")
+    answer, report = evaluate(question, store, provider=fixture([plan, HTTPError("", 429, "", {}, None)], []),
+                              agentic=True, agent_transport=unexpected)
+    assert report["tool_execution"]["status"] == "provider_unavailable"
+    assert [fact.value for fact in answer.facts] == expected
+    print("PASS dynamic discovery, reversed execution order, semantic tool denial, retry, and independent release gate")
+
+
+def check_dashboard():
+    from streamlit.testing.v1 import AppTest
+    with patch.dict(os.environ, {"TCL_MODE": "cloud", "GEMINI_API_KEY": ""}):
+        app = AppTest.from_file(str(ROOT / "dashboard.py"), default_timeout=60).run()
+        areas = app.multiselect(key="gis_chat_areas_fr")
+        areas.set_value([next(o for o in areas.options if o.endswith(f"({key})")) for key in REFERENCES]).run()
+        app.chat_input[0].set_value(QUESTIONS[1]).run()
+        before = app.session_state["gis_conversation"][-1][5]
+        assert before["ranking_share"]["value"] == 100*92/106
+        assert any("86,79 %" in entry.value for entry in app.markdown)
+        app.sidebar.selectbox(key="dashboard_mode_fr").set_value("Mode expert").run()
+        after = app.session_state["gis_conversation"][-1][5]
+        assert not app.exception and before["sha256"] == after["sha256"] and app.get("download_button")
+        assert any("| 1 | 69388 | 45 |" in entry.value for entry in app.markdown)
+    print("PASS Simple and Expert share a single verified turn and downloadable report")
+
+
+if __name__ == "__main__":
+    started = monotonic()
+    stops, districts, indicators = oracle()
+    store = FactStore()
+    check_ranking(store, stops, districts)
+    check_compositions(store, stops, districts, indicators)
+    check_safety(store, indicators)
+    check_semantic_holdback(store, stops, districts)
+    check_analytical_scope(store, stops, districts)
+    check_dynamic_tools(store, stops, districts)
+    check_dashboard()
+    print(f"Composable GIS suite completed in {monotonic()-started:.3f} seconds")

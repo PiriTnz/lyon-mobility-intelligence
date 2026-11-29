@@ -9,6 +9,8 @@ services:
     envVars:
       - key: TCL_MODE
         value: cloud
+      - key: TCL_ENABLE_AGENTIC_ANALYSIS
+        value: "1"
       - key: PYTHON_VERSION
         value: "3.12.11"
       - key: OMP_NUM_THREADS

@@ -136,6 +136,7 @@ def resolve_turn(question, store, areas, history, locale, cloud, provider):
         intent, _ = identify(question_for_data, codes, store, locale)
         report_scope = (history[-1][5].get("validated_parameters") or {}).get("scope") if history and len(history[-1]) == 6 else None
     options = {"cloud": cloud, "local_reviews": os.getenv("TCL_ENABLE_OLLAMA_REVIEW", "1") == "1",
+               "agentic": os.getenv("TCL_ENABLE_AGENTIC_ANALYSIS", "0") == "1",
                "fallback_question": question_for_data, "fallback_selected": codes}
     with stage("assistant"):
         try:

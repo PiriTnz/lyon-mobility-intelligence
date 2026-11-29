@@ -1,4 +1,5 @@
 """Evidence-gated third-solver adjudication, never a vote on numeric values."""
+from dataclasses import asdict
 from time import monotonic
 
 from assistant import LYON_ARRONDISSEMENTS, localized
@@ -27,9 +28,22 @@ def compare_blind(second, third, same):
                 "nodes": list(plan.nodes), "radius": plan.radius}
     if plan.kind == "optimize":
         expected.update(budget=plan.budget, grid=plan.grid, candidates=list(plan.candidates))
+    if plan.kind in {"rank_stops", "compose"}:
+        field = "ranking" if plan.kind == "rank_stops" else "composition"
+        expected[field] = asdict(getattr(plan, field))
     issues = [f"{key} differs between blind solvers" for key, value in expected.items() if third.get(key) != value]
     if any(third.get("datasets", {}).get(path) != digest for path, digest in second.versions.items()):
         issues.append("blind solver dataset version or provenance differs")
+    if plan.kind == "compose":
+        for scope in plan.areas:
+            for metric, operands in second.detail[scope].items():
+                alternate = third.get("operands", {}).get(scope, {}).get(metric, {})
+                if any((not same(value, alternate.get(key), "operand") if isinstance(value, (int, float))
+                        else value != alternate.get(key)) for key, value in operands.items()):
+                    issues.append("composed source identities or operands differ")
+    if plan.kind == "rank_stops" and plan.ranking.denominator == "all_modes":
+        if second.detail["ranking_denominator"] != third.get("records", {}).get("ranking_denominator"):
+            issues.append("blind all-mode ranking denominator differs")
     scopes = LYON_ARRONDISSEMENTS if plan.kind == "rank_stops" else plan.areas or (None,)
     for area in scopes:
         expected_ids = second.detail.get(str(area), {}).get("matched_ids_sha256")

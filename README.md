@@ -31,6 +31,8 @@ Open [http://127.0.0.1:8501](http://127.0.0.1:8501). Press **Ctrl+C** in the lau
 
 Local Gemini reads `GEMINI_API_KEY` and optional `GEMINI_MODEL` in this order per setting: process environment, project `.streamlit/secrets.toml`, project `.env.local`, project `.env`, and the standard user Streamlit secrets file. TOML accepts root keys or a `[gemini]` table. A blank environment key explicitly disables Gemini. The credential files are ignored by Git and excluded from the deployment archive. The app reads them directly to preserve environment precedence. Run `python scripts/verify-gemini.py --consensus` for the minimal authenticated request and Lyon 7 consensus check.
 
+Set `TCL_ENABLE_AGENTIC_ANALYSIS=1` before starting Streamlit to test the bounded analytical tool loop locally. The flag defaults to off. An authenticated planning response or a verified local calculation alone does not establish that the tool loop worked. The report field `tool_execution.used_for_answer` identifies a released result backed by the loop. See the [architecture and release evaluation](ANALYTICAL_ARCHITECTURE_AUDIT.md) for the release gate and measured results.
+
 Local disagreement review uses an existing loopback Ollama service and runs `llama3.2:1b` followed by `phi3:mini`. Set `TCL_ENABLE_OLLAMA_REVIEW=0` to skip it. Render uses the service environment, marks local reviewers as skipped on disputes, and keeps deterministic GIS verification active.
 
 The header’s **Sources & Data Licenses** control opens the source credits in a scrollable overlay. It follows the active language in both dashboard modes and uses the links, providers, and dates from `DATA_SOURCES.md`.
@@ -43,6 +45,8 @@ The header’s **Sources & Data Licenses** control opens the source credits in a
 4. Open the HTTPS URL and check **Simple mode**, **Expert mode**, a GIS overlay, a validated download, and the assistant. In **🤖 Assistant IA**, at the top of either dashboard mode, select an IRIS and ask « Quelle est la couverture à 500 m ? », then « Et à 300 m ? ». Select two IRIS and ask « Compare les IRIS ». The chat automatically starts with the IRIS selected on the map. The response displays its backend and citations.
 
 The assistant requests three isolated Gemini plans using zero-shot, one-shot and few-shot prompts. It compares normalized scopes, modes, filters, datasets, aggregations, units and operations. The independent source solver validates the original question. On conflicts, blind source verification can resolve the dispute, and optional localhost Ollama reviewers can flag interpretation issues without changing numerical results. If source verification cannot resolve an in-scope dispute, the answer is withheld. The assistant reuses the deterministic path for supported queries when Gemini is absent. Expert Mode shows the method and evidence. Both modes offer a JSON report with timings and a canonical SHA-256 hash. See [the consensus implementation](consensus.py).
+
+The Render Blueprint enables the tool loop with `TCL_ENABLE_AGENTIC_ANALYSIS=1`. For a service managed directly in the Render dashboard, set the same flag in the service environment. Check the deployed commit and use a composed request's downloaded report to confirm that `tool_execution.used_for_answer` is true and that independent verification passed. A local live Gemini acceptance test counted **10** distinct metro stop points in Lyon 3 and **6** in Lyon 6, then used the returned evidence references to calculate and verify a difference of **4**. See the [live trace summary](ANALYTICAL_ARCHITECTURE_AUDIT.md#live-acceptance-after-the-planner-fix).
 
 ### Gemini production check
 
@@ -65,6 +69,7 @@ Map layers are loaded on demand and cached once per process with a bounded cache
 - `processed/` contains the audited source layers. `phase2/` contains the validated spatial outputs and methodology. The app reads these directories without rewriting them.
 - The assistant supports bus stop-point counts for named IRIS areas, Lyon's nine municipal arrondissements, and the city of Lyon. It can also find IRIS areas with an exact count or rank them by counts. Examples include “How many bus stops are in Lyon’s 2nd arrondissement?” and “Quels IRIS ont exactement cinq arrêts de bus ?”. Explicit geographic references take precedence over the selected IRIS context.
 - Other analytics include geographic coverage at 300 m and 500 m, assigned stop counts and density, recorded accessibility, priority rankings and multi-IRIS comparisons. For example, ask “Which area has the highest stop density?” or select two reference areas and ask “Compare these two IRIS areas.”
+- Approved compositions include two-area comparisons, differences and ratios, multiple indicator measures, spatial stop counts, and ranked district shares with a verified same-mode or explicitly all-mode denominator. The tool loop supports admitted compositions and can discover local metadata, select approved GIS operations, and reference earlier results in a subsequent calculation. The ranking path uses verified local computation. The request contract constrains every executable step. Arbitrary code execution and external web research are outside the available tools.
 - “Lowest public transport accessibility” uses geographic coverage within 500 m as a proxy. Ask about PMR or wheelchair accessibility for recorded stop accessibility. The priority score flags IRIS areas for investigation. The data cannot establish passenger or population coverage, frequency, travel time, or walking accessibility.
 
 ### What a confirmed bus stop count means
@@ -95,6 +100,12 @@ Phase 2 validates the original join against Lambert-93, compares the two IRIS bo
 python tests/check_dashboard.py
 python tests/check_consensus.py
 python tests/check_bilingual_assistant.py
+python tests/check_composable_analysis.py
+python tests/check_independent_verification.py
+python tests/check_adjudication.py
+python tests/check_analytical_agent.py --skip-ml --streamlit
+python tests/evaluate_assistant.py
+python scripts/evaluate-multi-agent.py --output /tmp/lyon-evaluation.json
 node tests/check_map.mjs
 ```
 
@@ -107,4 +118,4 @@ Le modèle mathématique, les règles PMR et les scénarios figurent dans [DECIS
 
 ### Consensus report and limits
 
-The report stores the submitted question, validated plan fields and factual evidence. It excludes provider reasoning traces, raw responses and server credentials. The digest is SHA-256 of UTF-8 JSON sorted by keys, with compact separators, excluding the sha256 field itself. Requests are bounded by the existing Gemini question quota and shared timeout and retry budget. A successful query normally needs three provider calls. Ollama reviews are sequential, limited to 128 output tokens each, and available only in local mode. Model agreement does not authorize a query or any numeric result. Independent verification covers a defined subset of operations, and the solvers share the validated source snapshot.
+The report stores the submitted question, validated plan fields and factual evidence. It excludes provider reasoning traces, raw responses and server credentials. The digest is SHA-256 of UTF-8 JSON sorted by keys, with compact separators, excluding the sha256 field itself. Gemini receives the question, bounded context and bounded tool outputs. The three-planner phase and optional tool loop share a turn deadline. The loop adds at most four provider rounds with no transient retries and at most 15 seconds. Ollama reviews are sequential, limited to 128 output tokens each, and available only in local mode. Model agreement does not authorize a query or any numeric result. Independent verification covers a defined subset of operations, and the solvers share the validated source snapshot.

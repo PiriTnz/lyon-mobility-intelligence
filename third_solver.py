@@ -1,6 +1,6 @@
 """Blind source reconstruction with a separate parser and column-array reductions."""
 import csv
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import json
 import math
 import re
@@ -11,6 +11,7 @@ import numpy as np
 
 from assistant import lyon_district_stop_ranking, lyon_ranking_mode, mentioned_transport_modes, unsupported_stop_constraint
 from data_catalog import DATA, ROOT, file_version, geojson_properties, stop_identity_digest
+from query_composition import composition_spec, ranking_spec
 
 NAMES = ("indicators", "stops", "bus", "tram", "rail", "iris")
 MODE_NAMES = {"BUS": "bus", "TRA": "tram", "MET": "metro", "FUN": "funicular"}
@@ -70,9 +71,25 @@ def solve_blind(request, seconds=8):
     used = {}
     q = text_key(request.question)
     rank_stops = lyon_district_stop_ranking(q)
+    if not rank_stops and composition_spec(q):
+        from independent_solver import solve
+
+        try:
+            check = solve(request.question, request.selected, request.previous, strategy=1)
+            if check.status != "ok" or check.plan.kind != "compose":
+                return finish("unsupported")
+            if any(dict(request.versions).get(path) != digest for path, digest in check.versions.items()):
+                return finish("unavailable")
+            checkpoint()
+            return finish("ok", intent="compose", areas=list(check.plan.areas), mode=check.plan.mode,
+                          nodes=[], radius=0, datasets=check.versions, values=check.values,
+                          composition=asdict(check.plan.composition), operands=check.detail,
+                          method="Alternate source replay with SQLite indicator sums")
+        except (ValueError, OSError, KeyError, ArithmeticError):
+            return finish("unavailable")
     if unsupported_stop_constraint(q):
         return finish("unsupported", reason="Unsupported mode or service filter")
-    if re.search(r"\b(?:add|ajout\w*|travel time|temps de trajet|physical|wheelchair|accessible|pmr|near|within|highest|lowest|exactly|average|exclude|sauf|paris|marseille|lyon 1[0-9])\b", q):
+    if not rank_stops and re.search(r"\b(?:add|ajout\w*|travel time|temps de trajet|physical|wheelchair|accessible|pmr|near|within|highest|lowest|exactly|average|exclude|sauf|paris|marseille|lyon 1[0-9])\b", q):
         return finish("unsupported", reason="No distinct third method for this formulation or filter")
     try:
         indicators = read("indicators")
@@ -107,7 +124,8 @@ def solve_blind(request, seconds=8):
         mode = mode_words[0] if mode_words else "all"
         if rank_stops:
             mode = lyon_ranking_mode(q)
-            if mode is None:
+            ranking = ranking_spec(q)
+            if mode is None or ranking is None:
                 return finish("unsupported", datasets=used)
             areas = ("69123",)
         routes = tuple(dict.fromkeys("route:" + value.upper() for value in re.findall(r"\b(?:route|line|ligne) ([a-z]+\d+|[a-d])\b", q)))
@@ -178,8 +196,8 @@ def solve_blind(request, seconds=8):
                     identities[route] = {"sha256": stop_identity_digest(selected), "ids": sorted(selected.tolist())[:150]}
                 areas = ()
             else:
-                share = bool(re.search(r"\b(?:share|proportion|percent\w*|part|fraction|pourcentage)\b", q))
-                if share and (mode == "all" or len(groups) > 1):
+                share = not rank_stops and bool(re.search(r"\b(?:share|proportion|percent\w*|part|fraction|pourcentage)\b", q))
+                if share and (mode == "all" or len(groups) > 2):
                     return finish("unsupported", datasets=used)
                 kind, method = ("share" if share else "count"), "NumPy boolean index intersection and population count"
                 if rank_stops:
@@ -196,11 +214,15 @@ def solve_blind(request, seconds=8):
                     identities[str(area)] = {"sha256": stop_identity_digest(selected),
                                              "all_sha256": stop_identity_digest(stop_ids[inside]),
                                              "ids": sorted(selected.tolist())[:150], "total": total, "matched": count}
+                if rank_stops and ranking.denominator == "all_modes":
+                    scoped = stop_ids[np.isin(iris, list(set().union(*groups)))]
+                    identities["ranking_denominator"] = {"value": len(scoped), "sha256": stop_identity_digest(scoped)}
         else:
             return finish("unsupported", datasets=used)
         checkpoint()
         return finish("ok", intent=kind, areas=list(areas), mode=mode, nodes=list(routes), radius=int(radius[1]) if coverage else 0,
                       datasets=used, values=values, records=identities, method=method,
+                      **({"ranking": asdict(ranking)} if rank_stops else {}),
                       assumptions="Primary IRIS assignment and unique route-mode lookup; mode matches include multimodal points."
                                   if kind in {"count", "share", "rank_stops"} else "Use the source indicator area or recorded route memberships.")
     except TimeoutError:

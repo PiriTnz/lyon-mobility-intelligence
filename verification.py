@@ -4,10 +4,11 @@ import math
 import sqlite3
 from time import monotonic
 
-from analytical_tools import Executor
+from analytical_tools import REGISTRY, Executor
 from assistant import Answer, localized
 from data_catalog import DATA, file_version, stop_identity_digest
 from independent_solver import CITY, optimization, solve, spatial_stop_count
+from query_composition import INDICATOR_MEASURES
 
 MAX_RETRIES = 2
 ABS_TOL = 1e-8
@@ -42,6 +43,79 @@ def district_ranking_args(mode):
     return {"dataset": "stops", "scope": ["69123"], "mode": mode, "join": "indicators",
             "group_by": ["indicators__insee"], "measures": [{"op": "count_distinct", "column": "id"}],
             "descending": True, "sort_measure": 0, "limit": len(CITY), "filters": []}
+
+
+def composition_steps(plan):
+    for scope in plan.areas:
+        for metric in plan.composition.metrics:
+            if metric == "stop_count":
+                yield scope, metric, "analyze_table", table_args("count", scope, plan.mode)
+            elif metric == "spatial_stop_count":
+                yield scope, metric, "analyze_spatial", {"operation": "join", "area": scope, "mode": plan.mode}
+            else:
+                op, column, other, _ = INDICATOR_MEASURES[metric]
+                measure = {"op": op, "column": column, **({"other": other} if other else {})}
+                yield scope, metric, "analyze_table", {"dataset": "indicators", "scope": [scope], "measures": [measure]}
+
+
+def composed_tool_policy(plan):
+    """Authorize typed work individually and bind arithmetic to completed inputs."""
+    slots = [(tool, args) for _, _, tool, args in composition_steps(plan)]
+    discovery = {"search_catalog", "read_methodology", "inspect_dataset", "resolve_geography"}
+
+    def slot_refs(entries):
+        found = []
+        for tool, args in slots:
+            schema = REGISTRY[tool][0]
+            wanted = schema.model_validate(args).model_dump()
+            matches = [row for row in entries if row["tool"] == tool and
+                       {key: row["arguments"].get(key) for key in wanted} == wanted]
+            if len(matches) > 1:
+                raise ValueError("Duplicate analytical step")
+            found.append(matches[0] if matches else None)
+        return found
+
+    def authorize(name, args, executor):
+        if name in discovery:
+            return
+        entries = [asdict(item) for item in executor.evidence]
+        found = slot_refs(entries)
+        if name == "calculate":
+            if plan.composition.derived == "none" or not all(found) or any(e["tool"] == name for e in entries):
+                raise ValueError("Arithmetic dependencies are not ready")
+            expected = {"operation": plan.composition.derived, "left": first_cell(found[0])["ref"],
+                        "right": first_cell(found[1])["ref"]}
+            if args != expected:
+                raise ValueError("Arithmetic references differ from the verified request")
+            return
+        if name not in {"analyze_table", "analyze_spatial"}:
+            raise ValueError("Tool is outside the verified request")
+        schema = REGISTRY[name][0]
+        actual = schema.model_validate(args).model_dump()
+        if not any(tool == name and found[index] is None and actual == schema.model_validate(target).model_dump()
+                   for index, (tool, target) in enumerate(slots)):
+            raise ValueError("Tool arguments exceed or repeat the verified request")
+
+    def canonicalize(answer):
+        found = slot_refs(answer.analysis_evidence)
+        if not all(found):
+            raise ValueError("Analyst did not complete all requested outputs")
+        arithmetic = [entry for entry in answer.analysis_evidence if entry["tool"] == "calculate"]
+        if len(arithmetic) != (plan.composition.derived != "none"):
+            raise ValueError("Analyst did not complete the requested arithmetic")
+        ordered = found + arithmetic
+        if len(ordered) != len(answer.analysis_evidence):
+            raise ValueError("Analyst executed additional numerical steps")
+        facts = {fact.id: fact for fact in answer.facts}
+        refs = [first_cell(entry)["ref"] for entry in ordered]
+        if set(facts) != set(refs) or len(answer.facts) != len(refs):
+            raise ValueError("Analyst presentation omitted or added evidence")
+        return answer.model_copy(update={"analysis_evidence": ordered, "facts": [facts[ref] for ref in refs]})
+
+    contract = {"allowed_measure_calls": [{"tool": tool, "arguments": args} for tool, args in slots],
+                "derived": plan.composition.derived,
+                "instruction": "Choose any order for independent measures. Use executed evidence IDs for arithmetic in the listed semantic order. Present all requested evidence."}
+    return authorize, canonicalize, contract
 
 
 def graph_args(plan):
@@ -122,9 +196,38 @@ def selected_cells(answer, independent):
                 return entry
         return None
 
-    if plan.kind == "rank_stops":
+    if plan.kind == "compose":
+        steps = list(composition_steps(plan))
+        derived = plan.composition.derived
+        if len(entries) != len(steps) + (derived != "none"):
+            raise ValueError("Composition step count differs")
+        for entry, (scope, metric, tool, args) in zip(entries, steps):
+            if tool == "analyze_table":
+                valid = matching_table(entry, args)
+            else:
+                valid = entry["tool"] == tool and all(entry["arguments"].get(k) == v for k, v in args.items())
+            if not valid:
+                raise ValueError("Composition arguments or scope differ")
+            cell = first_cell(entry)
+            evidence = independent.detail[scope].get(metric, {})
+            if "matched_ids_sha256" in evidence and entry["arguments"].get("stop_ids_sha256") != evidence["matched_ids_sha256"]:
+                raise ValueError("Composed stop record identities differ")
+            if "denominator" in evidence and not all(
+                same(a, b, "operand") for a, b in zip(cell.get("operands", ()),
+                    (evidence["numerator"], evidence["denominator"]), strict=True)
+            ):
+                raise ValueError("Composition numerator or denominator differs")
+            use(cell)
+        if derived != "none":
+            entry = entries[-1]
+            if entry["tool"] != "calculate" or entry["arguments"] != {
+                    "operation": derived, "left": principal[0]["ref"], "right": principal[1]["ref"]}:
+                raise ValueError("Derived calculation depends on different operands")
+            use(first_cell(entry))
+    elif plan.kind == "rank_stops":
         target = district_ranking_args(plan.mode)
-        if len(entries) != 1 or entries[0]["tool"] != "analyze_table":
+        all_modes = plan.ranking.denominator == "all_modes"
+        if len(entries) != 1 + all_modes or entries[0]["tool"] != "analyze_table":
             raise ValueError("Missing Lyon district ranking evidence")
         entry = entries[0]
         args = entry["arguments"]
@@ -146,6 +249,15 @@ def selected_cells(answer, independent):
                 use(row["metrics"][0])
             else:
                 principal.append({"value": 0, "unit": "stop points", "ref": None})
+        if all_modes:
+            extra = entries[1]
+            denominator = first_cell(extra)
+            replay = independent.detail["ranking_denominator"]
+            if (not matching_table(extra, table_args("count", "69123", "all")) or
+                    extra["arguments"].get("stop_ids_sha256") != replay["sha256"] or
+                    denominator["unit"] != "stop points" or denominator["value"] != replay["value"]):
+                raise ValueError("All-mode ranking denominator differs")
+            use(denominator, False)
     elif plan.kind in {"count", "coverage", "density"}:
         for scope in plan.areas or (None,):
             expected = table_args(plan.kind, scope, plan.mode, plan.radius)
@@ -162,22 +274,22 @@ def selected_cells(answer, independent):
                 raise ValueError("geographic scope, filters, dataset or calculation differs")
             use(first_cell(entry))
     elif plan.kind == "share":
-        scope = (plan.areas or (None,))[0]
-        numerator = count_entry(scope, plan.mode)
-        denominator = count_entry(scope, "all")
-        if numerator is None or denominator is None:
-            raise ValueError("share requires scoped assigned-stop numerator and denominator")
-        n, d = first_cell(numerator), first_cell(denominator)
-        details = independent.detail[str(scope)]
-        if not same(n["value"], details["matched"], "stop points") or not same(d["value"], details["total"], "stop points"):
-            raise ValueError("share input counts differ")
-        use(n, False)
-        use(d, False)
-        entry = next((e for e in entries if e["tool"] == "calculate" and
-                      e["arguments"] == {"operation": "percent", "left": n["ref"], "right": d["ref"]}), None)
-        if entry is None:
-            raise ValueError("percentage formula or operands differ")
-        use(first_cell(entry))
+        for scope in plan.areas or (None,):
+            numerator = count_entry(scope, plan.mode)
+            denominator = count_entry(scope, "all")
+            if numerator is None or denominator is None:
+                raise ValueError("share requires scoped assigned-stop numerator and denominator")
+            n, d = first_cell(numerator), first_cell(denominator)
+            details = independent.detail[str(scope)]
+            if not same(n["value"], details["matched"], "stop points") or not same(d["value"], details["total"], "stop points"):
+                raise ValueError("share input counts differ")
+            use(n, False)
+            use(d, False)
+            entry = next((e for e in entries if e["tool"] == "calculate" and
+                          e["arguments"] == {"operation": "percent", "left": n["ref"], "right": d["ref"]}), None)
+            if entry is None:
+                raise ValueError("percentage formula or operands differ")
+            use(first_cell(entry))
     elif plan.kind == "graph":
         entry = next((e for e in entries if e["tool"] == "analyze_graph" and
                       not e["arguments"]["membership"] and e["arguments"]["operation"] in {"degree", "compare"}
@@ -278,19 +390,31 @@ def compare(answer, independent):
 def recompute(store, plan, language):
     from gemini_agent import Presentation, render
     executor = Executor(store)
-    if plan.kind == "rank_stops":
+    if plan.kind == "compose":
+        steps = list(composition_steps(plan))
+        for _, _, tool, args in steps:
+            executor.run(tool, args)
+        if plan.composition.derived != "none":
+            executor.run("calculate", {"operation": plan.composition.derived, "left": "e1r1m0", "right": "e2r1m0"})
+        refs = [f"e{i}" for i in range(1, len(executor.evidence) + 1)]
+    elif plan.kind == "rank_stops":
         executor.run("analyze_table", district_ranking_args(plan.mode))
         refs = ["e1"]
+        if plan.ranking.denominator == "all_modes":
+            executor.run("analyze_table", table_args("count", "69123", "all"))
+            refs.append("e2")
     elif plan.kind in {"count", "density", "coverage"}:
         for area in plan.areas or (None,):
             executor.run("analyze_table", table_args(plan.kind, area, plan.mode, plan.radius))
         refs = [f"e{i}" for i in range(1, len(executor.evidence)+1)]
     elif plan.kind == "share":
-        area = (plan.areas or (None,))[0]
-        executor.run("analyze_table", table_args("count", area, plan.mode))
-        executor.run("analyze_table", table_args("count", area))
-        executor.run("calculate", {"operation":"percent", "left":"e1r1m0", "right":"e2r1m0"})
-        refs = ["e3", "e1", "e2"]
+        refs = []
+        for area in plan.areas or (None,):
+            numerator = executor.run("analyze_table", table_args("count", area, plan.mode))["result_id"]
+            denominator = executor.run("analyze_table", table_args("count", area))["result_id"]
+            share = executor.run("calculate", {"operation": "percent", "left": f"{numerator}r1m0",
+                                               "right": f"{denominator}r1m0"})["result_id"]
+            refs.extend([share, numerator, denominator])
     elif plan.kind == "graph":
         output = executor.run("analyze_graph", graph_args(plan))
         refs = [row["metrics"][0]["ref"] for row in output["rows"]]
@@ -298,6 +422,17 @@ def recompute(store, plan, language):
         executor.run("optimize_coverage", optimize_args(plan))
         refs = ["e1"]
     result = render(executor, Presentation(refs=refs), language, {})
+    if plan.kind == "share" and len(plan.areas) > 1:
+        # render uses the tool's anonymous arithmetic cells. Their geographic
+        # scope is inherited from the two already-scoped input counts.
+        for index, scope in enumerate(plan.areas):
+            result.facts[3 * index] = result.facts[3 * index].model_copy(update={"area": scope})
+        lines = []
+        for index, scope in enumerate(plan.areas):
+            share, numerator, denominator = result.facts[3*index:3*index+3]
+            value = f"{share.value:.2f} %" if share.value is not None else localized(language, "indisponible", "unavailable")
+            lines.append(f"**{scope}** — {value} ({numerator.value}/{denominator.value}).")
+        result = result.model_copy(update={"explanation": "\n\n".join(lines)})
     return result.model_copy(update={"backend": localized(language, "Recalcul déterministe", "Deterministic recomputation")})
 
 

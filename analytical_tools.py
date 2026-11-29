@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 import math
 import operator
+from pathlib import Path
 import re
 from time import monotonic
 from typing import Annotated, Literal
@@ -64,6 +65,14 @@ class LocationArgs(StrictModel):
     name: Annotated[str, Field(min_length=1, max_length=100)]
 
 
+class CatalogSearchArgs(StrictModel):
+    query: Annotated[str, Field(min_length=1, max_length=100)]
+
+
+class MethodologyArgs(StrictModel):
+    document: Literal["sources", "methodology", "quality", "decision"]
+
+
 class Coordinate(StrictModel):
     x: float
     y: float
@@ -89,6 +98,8 @@ class MathArgs(StrictModel):
 OPS = {"eq": operator.eq, "ne": operator.ne, "lt": operator.lt, "le": operator.le,
        "gt": operator.gt, "ge": operator.ge}
 REGISTRY = {
+    "search_catalog": (CatalogSearchArgs, "Find relevant local dataset descriptions; returns metadata, not numerical evidence."),
+    "read_methodology": (MethodologyArgs, "Read an approved local methodology or source note; not numerical evidence."),
     "inspect_dataset": (DatasetArgs, "Inspect an enumerated dataset's columns, types, provenance and relationships."),
     "read_document_measure": (DocumentArgs, "Read a finite numeric leaf in a known JSON validation or quality report."),
     "resolve_geography": (LocationArgs, "Resolve an exact IRIS or municipality name, INSEE code, or Lyon arrondissement. If ambiguous, ask the user."),
@@ -163,6 +174,8 @@ def measure(frame, spec):
     if not pd.api.types.is_numeric_dtype(column) or pd.api.types.is_bool_dtype(column):
         raise ValueError("Measure requires a numeric column")
     unit = unit_for(spec.column)
+    if spec.op == "mean" and spec.column == "stops":
+        unit = "stop points/IRIS"
     if spec.op in {"ratio", "percent", "density", "weighted_mean"}:
         if spec.other not in frame or not pd.api.types.is_numeric_dtype(frame[spec.other]):
             raise ValueError("Calculation requires a second numeric column")
@@ -192,7 +205,7 @@ def unit_for(column):
         return "percentage points"
     if column.endswith("_km2"):
         return "stops/km²" if column.endswith("stops_per_km2") else "km²"
-    if re.search(r"(?:^|__)(?:stops|pmr_(?:positive|negative|unknown)|unmatched_stops)$", column):
+    if re.search(r"(?:^|__)(?:stops|pmr_(?:positive|negative|unknown|known)|unmatched_stops)$", column):
         return "stop points"
     return "value"
 
@@ -268,6 +281,25 @@ class Executor:
             result["fields"] = {"iris_code": "string", **self.store.frame.dtypes.astype(str).to_dict()}
         return result
 
+    def search_catalog(self, spec):
+        terms = set(normalize(spec.query).split())
+        matches = []
+        for name, entry in DATA.items():
+            keywords = set(normalize(" ".join((name, entry.description, entry.limitations, entry.modes))).split())
+            score = len(terms & keywords)
+            if score:
+                matches.append((score, name, entry.description))
+        return {"datasets": [{"id": name, "description": description}
+                             for _, name, description in sorted(matches, key=lambda item: (-item[0], item[1]))[:8]]}
+
+    def read_methodology(self, spec):
+        paths = {"sources": "DATA_SOURCES.md", "methodology": "phase2/METHODOLOGY.md",
+                 "quality": "processed/DATA_QUALITY.md", "decision": "DECISION_METHOD.md"}
+        relative = paths[spec.document]
+        with (Path(__file__).resolve().parent / relative).open(encoding="utf-8") as stream:
+            excerpt = stream.read(3001)
+        return {"source": relative, "excerpt": excerpt[:3000], "truncated": len(excerpt) > 3000}
+
     def read_document_measure(self, spec):
         if spec.dataset not in {"validation", "quality", "sensitivity", "evaluation"}:
             raise ValueError("Not a supported JSON report")
@@ -327,6 +359,8 @@ class Executor:
 
     def analyze_table(self, spec):
         frame = self.frame(spec.dataset)
+        if spec.dataset == "indicators" and any(m.other == "pmr_known" for m in spec.measures):
+            frame = frame.assign(pmr_known=frame.pmr_positive + frame.pmr_negative)
         files = [DATA[spec.dataset].path if spec.dataset != "priority" else
                  "phase2/iris_indicators.csv + decision.py (active weights)"]
         if spec.dataset == "stops" and (frame.id.isna().any() or not frame.id.is_unique):
@@ -384,6 +418,10 @@ class Executor:
             keys = keys if isinstance(keys, tuple) else (keys,)
             cells = [dict(value=value, unit=("stop points" if spec.dataset == "stops" and (m.op == "count" or (m.op == "count_distinct" and m.column == "id")) else unit), calculation=m.op, column=m.column)
                      for m in spec.measures for value, unit in [measure(part, m)]]
+            for spec_measure, cell in zip(spec.measures, cells):
+                if spec_measure.op in {"ratio", "percent", "density"}:
+                    paired = part[[spec_measure.column, spec_measure.other]].dropna()
+                    cell["operands"] = [json_scalar(series.sum()) for _, series in paired.items()]
             row = {"group": [json_scalar(key) for key in keys], "metrics": cells}
             if spec.dataset == "stops" and spec.group_by == ["indicators__insee"]:
                 row["stop_ids_sha256"] = stop_identity_digest(part.id)

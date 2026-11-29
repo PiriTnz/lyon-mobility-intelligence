@@ -153,21 +153,21 @@ def unsupported_stop_constraint(text):
 def lyon_district_stop_ranking(text):
     return bool(re.search(r"\b(?:arrondissements? (?:de|of) lyon|lyon (?:municipal )?(?:districts?|arrondissements?))\b", text)
                 and re.search(r"\b(?:stops?|arrets?|boarding points?)\b", text)
-                and re.search(r"\b(?:most|highest|largest|top|fewest|lowest|least|rank\w*|classement|"
+                and re.search(r"\b(?:most|highest|largest|top|bottom|fewest|lowest|least|rank\w*|classement|group\w*|par arrondissement|"
                               r"plus grand|plus petit|plus d(?:e)?|moins d(?:e)?)\b", text))
 
 
 def lyon_ranking_mode(text):
     modes = mentioned_transport_modes(text)
     if (len(modes) > 1 or unsupported_stop_constraint(text)
-            or re.search(r"\b(?:fewest|lowest|least|smallest|plus petit|moins d(?:e)?|near|within|autour|pres de|"
+            or re.search(r"\b(?:near|within|autour|pres de|"
                          r"excluding|exclude|without|sauf|hors|accessible|wheelchair|pmr|physical|physiques?|"
-                         r"percent\w*|pourcentage|density|densite|only|uniquement|route|line|ligne|"
-                         r"after|before|since|during|depuis|apres|avant|pendant|top \d+|"
+                         r"density|densite|only|uniquement|route|line|ligne|"
+                         r"after|before|since|during|depuis|apres|avant|pendant|"
                          r"plus de \d+|more than|fewer than|at least|at most|au moins|au plus|"
                          r"6938[1-9]|\d{9}|lyon [0-9]{1,2}|[0-9]+(?:e|er|st|nd|rd|th)? arrondissement)\b", text)):
         return None
-    if re.search(r"\b(?:with|avec)\b(?! (?:the (?:most|highest|largest)|le plus|"
+    if re.search(r"\b(?:with|avec)\b(?! (?:the (?:most|highest|largest|fewest|lowest)|le (?:plus|moins)|"
                  r"(?:tram(?:way)?|bus|metro|funicular) service)\b)", text):
         return None
     return modes[0] if modes else "all"

@@ -12,7 +12,7 @@ from urllib.error import HTTPError, URLError
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from assistant import FactStore, GeminiBudget
-from consensus import AnalysisPlan, PlanReview, ollama_review, report_hash, run_analysis
+from consensus import AnalysisPlan, PlanRejection, PlanReview, decode_plan, ollama_review, report_hash, run_analysis
 from gemini_agent import GeminiTiming, gemini_settings
 from verification import clean_solve
 
@@ -24,10 +24,50 @@ RANK_QUESTION = ("Quel arrondissement de Lyon possède le plus grand nombre de p
 
 
 def response(plan):
-    return {"candidates": [{"content": {"parts": [
+    return {"candidates": [{"finishReason": "STOP", "content": {"role": "model", "parts": [
         {"thought": True, "text": "private trace"},
         {"text": json.dumps(plan)},
     ]}}]}
+
+
+def check_planner_diagnostics(store):
+    compact = {"operation": "count", "scope": ["69387"], "mode": "tram"}
+    assert decode_plan(response(compact)).model_dump() == BASE
+    legacy_conflict = {**BASE, "dataset": "indicators"}
+    # The old wire schema accepted each enum independently.
+    assert AnalysisPlan.model_validate(legacy_conflict).dataset == "indicators"
+    cases = [
+        (response({**compact, "scope": [69387]}), "schema_string_type", "scope"),
+        (response(legacy_conflict), "operation_metadata_mismatch", "dataset"),
+        (response({**compact, "operation": "compose"}), "composition_requires_metrics", "metrics"),
+        (response({**compact, "operation": "compose", "metrics": ["stop_count"], "derived": "ratio"}),
+         "derived_requires_two_scopes", "scope"),
+        (response({**compact, "fixture-secret-field": "fixture-secret-value"}), "schema_extra_forbidden", "unknown"),
+        ({"candidates": [{"finishReason": "MAX_TOKENS"}]}, "truncated", "response"),
+        ({"candidates": []}, "missing_candidate", "response"),
+    ]
+    for message, rule, field in cases:
+        try:
+            decode_plan(message)
+        except PlanRejection as exc:
+            assert (exc.rule, exc.field) == (rule, field)
+        else:
+            raise AssertionError(rule)
+    with patch("consensus.event") as diagnostic:
+        result, report, _, _ = run(store, [
+            {**compact, "scope": [69387]}, compact,
+            {**compact, "fixture-secret-field": "fixture-secret-value"}, compact, compact,
+        ])
+    assert result.facts[0].value == 25 and report["consensus_status"] == "consensus"
+    assert [row.get("validation_failures") for row in report["gemini_plans"]] == [
+        [{"rule": "schema_string_type", "field": "scope"}],
+        [{"rule": "schema_extra_forbidden", "field": "unknown"}], None,
+    ]
+    assert "fixture-secret" not in json.dumps(report)
+    assert [entry.kwargs["category"] for entry in diagnostic.call_args_list if entry.args[1] == "planner_rejected"] == [
+        "schema_string_type:scope", "schema_extra_forbidden:unknown",
+    ]
+    print("PASS compact planner wire format, field-level rejection diagnostics, and sanitized retry")
 
 
 def run(store, messages, *, cloud=False, enable_review=True, reviewer=None, question=QUESTION,
@@ -109,13 +149,12 @@ def check_district_ranking(store):
         "Which Lyon district has the most train stops?",
         "Which Lyon district has the most metro and tram stops?",
         "Which Lyon district has the most tram stops with shelters?",
-        "Which Lyon district has the fewest tram stops?",
         "Which Lyon district has the most bus stops, excluding Lyon 8?",
         "Quel arrondissement de Lyon a plus de 15 arrêts de tram ?",
     ):
         result, report = run_analysis(question, store, outside_iris, [], "en", cloud=True)
         assert not result.facts and "district_ranking" not in report
-        assert "no additional filters" in result.explanation
+        assert "unsupported" in result.explanation
 
     independent = clean_solve(RANK_QUESTION, [], [])
     primary = recompute(store, independent.plan, "fr")
@@ -136,6 +175,7 @@ def main():
     assert {"code_ligne", "famille_transport"} <= set(tabular("bus").columns)
     assert geometry_table.cache_info().currsize == before
     store = FactStore()
+    check_planner_diagnostics(store)
     check_district_ranking(store)
     expected = clean_solve(QUESTION, [], [])
     assert expected.plan.areas == ("69387",) and expected.plan.mode == "tram"
@@ -154,6 +194,11 @@ def main():
     assert all(set(context) == {"question", "selected", "previous", "examples"} for context in contexts)
     assert all(context["question"] == QUESTION for context in contexts)
     assert len({json.dumps(p["generationConfig"]["responseJsonSchema"], sort_keys=True) for p in payloads}) == 1
+    for payload, context in zip(payloads, contexts):
+        schema = payload["generationConfig"]["responseJsonSchema"]
+        assert set(schema["required"]) == {"operation", "scope", "mode"}
+        assert not {"dataset", "aggregation", "unit"} & set(schema["properties"])
+        assert all(set(example["plan"]) <= set(schema["properties"]) for example in context["examples"])
     assert report["consensus_status"] == "consensus" and not calls
     assert result.facts[0].value == expected.values[0]["value"]
     assert "25 points d’arrêt" in report["simple_explanation"]

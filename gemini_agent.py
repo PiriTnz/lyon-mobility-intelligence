@@ -473,7 +473,8 @@ def render(executor, presentation, language, usage):
 
 
 def call_agent(question, store, selected, history, language, key, model, session_requests, budget,
-               transport=request_turn, timing=None):
+               transport=request_turn, timing=None, *, authorize=None, contract=None, reserved=False,
+               rounds=MAX_ROUNDS, attempt_trace=None):
     timing = timing or GeminiTiming.from_env()
     executor = Executor(store, seconds=timing.total)
     retry = RetryBudget(timing, executor.deadline)
@@ -483,23 +484,27 @@ def call_agent(question, store, selected, history, language, key, model, session
     if model.strip().removeprefix("models/") not in GEMINI_MODELS:
         raise AgentFailure("unsupported_model")
     model = model.strip().removeprefix("models/")
-    budget.reserve(session_requests)
+    if not reserved:
+        budget.reserve(session_requests)
     definitions = declarations() + [
         {"name": name, "description": description, "parametersJsonSchema": schema.model_json_schema()}
         for name, description, schema in [
             ("present_analysis", "Compose the final analytical explanation from executed evidence IDs and a framing.", Presentation),
             ("clarify_analysis", "Ask for missing information or identify an unsupported request.", Clarification),
         ]]
+    tool_names = {item["name"] for item in definitions}
     previous = [{"question": turn[0][:600], "areas": prior_context([turn])} for turn in list(history)[-2:]]
     context = {"question": question[:600], "language": language, "selected_iris": list(selected)[:8],
                "previous_turns": previous}
     modes = mentioned_transport_modes(normalize(context["question"]))
     if modes:
         context["mentioned_transport_modes"] = modes
+    if contract is not None:
+        context["verified_request_and_tool_contract"] = contract
     contents = [{"role": "user", "parts": [{"text": json.dumps(context, ensure_ascii=False)}]}]
     catalog = {name: info.description for name, info in DATA.items()}
     usage = {}
-    for _ in range(MAX_ROUNDS):
+    for _ in range(rounds):
         remaining = executor.deadline - monotonic()
         if remaining <= 0:
             raise GeminiTimeout("total agent budget")
@@ -509,7 +514,12 @@ def call_agent(question, store, selected, history, language, key, model, session
                    "generationConfig": {"maxOutputTokens": 1500,
                                         "thinkingConfig": {"thinkingBudget": 0} if model.startswith("gemini-2.5")
                                         else {"thinkingLevel": "minimal"}}}
-        response = retry.request(transport, model, key, payload)
+        before = retry.used
+        try:
+            response = retry.request(transport, model, key, payload)
+        finally:
+            if attempt_trace is not None:
+                attempt_trace["provider_attempts"] += 1 + retry.used - before
         if monotonic() >= executor.deadline:
             raise GeminiTimeout("total agent budget")
         for field in ("promptTokenCount", "candidatesTokenCount", "thoughtsTokenCount", "totalTokenCount"):
@@ -530,13 +540,18 @@ def call_agent(question, store, selected, history, language, key, model, session
             if name in {"present_analysis", "clarify_analysis"} and len(calls) != 1:
                 raise AgentFailure("mixed_final_and_tool_calls")
             if name == "present_analysis":
-                return render(executor, Presentation.model_validate(args), language, usage)
+                answer = render(executor, Presentation.model_validate(args), language, usage)
+                if attempt_trace is not None:
+                    attempt_trace["actions"].append({"tool": name, "outcome": "rendered"})
+                return answer
             if name == "clarify_analysis":
                 reason = Clarification.model_validate(args).reason
                 return Answer(status="clarification_or_unsupported", explanation=localized(language, *CLARIFICATIONS[reason]),
                               facts=[], backend="Gemini", analysis_evidence=[asdict(e) for e in executor.evidence],
                               agent_usage=usage)
             try:
+                if authorize is not None:
+                    authorize(name, args, executor)
                 if name == "analyze_spatial" and isinstance(args, dict) and (args.get("point") or args.get("other")):
                     literals = re.findall(r"-?\d+(?:[.,]\d+)?", question)
                     normalized_literals = {float(number.replace(",", ".")) for number in literals}
@@ -562,10 +577,16 @@ def call_agent(question, store, selected, history, language, key, model, session
                             or str(site_budget) not in literals or not any(float(value) == radius for value in literals)):
                         raise ValueError("Explicit scenario inputs are required")
                 result = executor.run(name, args)
-                if executor.evidence and executor.evidence[-1].tool == name and "rows" in result:
-                    result["result_id"] = f"e{len(executor.evidence)}"
             except (ValidationError, ValueError, OSError, TypeError, KeyError, ArithmeticError):
                 result = {"error": "Invalid arguments or unavailable data. Inspect the dataset/schema or ask for missing inputs."}
+                if attempt_trace is not None:
+                    attempt_trace["rejected_tools"] += 1
+            if attempt_trace is not None:
+                action = {"tool": name if name in tool_names else "unknown",
+                          "outcome": "rejected" if "error" in result else "executed"}
+                if "result_id" in result:
+                    action["result_id"] = result["result_id"]
+                attempt_trace["actions"].append(action)
             part = {"name": name, "response": result}
             if isinstance(call.get("id"), str):
                 part["id"] = call["id"]
