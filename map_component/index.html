@@ -117,7 +117,12 @@ function zoom(factor,x=width/2,y=height/2){
 document.querySelector("#plus").onclick=()=>zoom(1.4);
 document.querySelector("#minus").onclick=()=>zoom(1/1.4);
 document.querySelector("#reset").onclick=()=>{if(data)fit()};
-canvas.addEventListener("wheel",e=>{e.preventDefault();zoom(e.deltaY<0?1.18:1/1.18,e.offsetX,e.offsetY)},{passive:false});
+canvas.addEventListener("wheel",e=>{
+  e.preventDefault();
+  const pixels=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?height:1);
+  const step=Math.max(-120,Math.min(120,pixels));
+  if(step) zoom(Math.exp(-step*.00055),e.offsetX,e.offsetY);
+},{passive:false});
 canvas.addEventListener("keydown",e=>{
   if(["+","="].includes(e.key)) zoom(1.4);
   if(e.key==="-") zoom(1/1.4);

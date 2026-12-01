@@ -17,7 +17,7 @@ from decision import Weights, diagnose, rank_uncertainty
 from gemini_agent import gemini_settings, prior_context
 from graph_explorer import graph_explorer, show_trace
 from consensus import redact_question, run_analysis
-from map_data import map_extent, map_layer, map_selection
+from map_data import compare_iris_picker, map_extent, map_layer, map_selection
 from translations import choose, language, map_strings, remember, tr
 
 ROOT = Path(__file__).parent
@@ -157,7 +157,7 @@ def assistant_panel(store, map_codes, *, expert=False):
     st.caption(tr('ask_about_transit_stops_their_proximity_or'))
     st.caption(tr("assistant_examples"))
     labels = {store.label(code): code for code in store.frame.index}
-    context = [store.label(code) for code in map_codes if code in store.frame.index]
+    context = [store.label(code) for code in map_codes if code in store.frame.index] if len(map_codes) <= 8 else []
     # Preserve manual choices until the actual map selection changes.
     if st.session_state.get("gis_map_context") != context:
         st.session_state["gis_map_context"] = context
@@ -253,8 +253,7 @@ def simple_view():
         details(store, active)
 
     if page == "compare":
-        selected = remember(st.multiselect, tr('choose_up_to_eight_iris_areas'), "simple_compare",
-                            list(labels)[:2], options=list(labels), max_selections=8)
+        selected = compare_iris_picker("simple_compare", labels)
         map_codes = [labels[label] for label in selected]
         if selected:
             subset = rows.set_index("iris_code").loc[[labels[label] for label in selected]].copy()

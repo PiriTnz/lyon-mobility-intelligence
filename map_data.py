@@ -3,9 +3,24 @@ import json
 
 import streamlit as st
 from shapely.geometry import mapping, shape
+from translations import language, remember, tr
 
 IRIS_FIELDS = ("iris_code", "iris_name", "commune", "coverage_300m_pct", "coverage_500m_pct")
 STOP_FIELDS = ("nom", "commune", "pmr_status_normalized", "desserte")
+
+
+def compare_iris_picker(key, areas):
+    """Keep the picker, comparison and map driven by one selection."""
+    options = list(areas)
+    widget_key = f"{key}_{language()}"
+
+    def set_selection(values):
+        st.session_state[widget_key] = values
+
+    select_all, clear_all = st.columns(2)
+    select_all.button(tr("select_all"), key=f"{key}_all", on_click=set_selection, args=(options,))
+    clear_all.button(tr("clear_all"), key=f"{key}_clear", on_click=set_selection, args=([],))
+    return remember(st.multiselect, tr("iris_areas"), key, options[:2], options=options)
 
 
 def map_selection(key, chosen, event, valid_codes):

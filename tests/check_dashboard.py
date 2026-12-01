@@ -171,7 +171,13 @@ def check_dashboard():
     comparison = next(item.value for item in app.dataframe
                       if list(item.value.columns) == list(outputs.columns)).reset_index(drop=True)
     pd.testing.assert_frame_equal(comparison, outputs.head(3), check_dtype=False)
-    next(widget for widget in app.multiselect if widget.label == "IRIS areas").set_value([]).run()
+    app.button(key="expert_compare_iris_all").click().run()
+    selection = next(widget for widget in app.multiselect if widget.label == "IRIS areas")
+    assert selection.value == selection.options
+    payload = json.loads(app.get("component_instance")[0].proto.json_args)
+    assert set(payload["highlight"]) == set(outputs.iris_code)
+    app.button(key="expert_compare_iris_clear").click().run()
+    assert not app.multiselect(key="expert_compare_iris_en").value
     assert not app.exception and not app.get("plotly_chart")
     print("PASS Interactive comparison and empty selection")
 

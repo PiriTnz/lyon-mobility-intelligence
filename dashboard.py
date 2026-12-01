@@ -6,7 +6,7 @@ import plotly.express as px
 import streamlit as st
 import streamlit.components.v1 as components
 
-from map_data import map_extent, map_layer, map_selection
+from map_data import compare_iris_picker, map_extent, map_layer, map_selection
 from simple_dashboard import assistant_panel, indicator_store, simple_view
 from source_panel import show_sources
 from graph_explorer import graph_explorer
@@ -232,7 +232,7 @@ if page == "IRIS explorer":
 if page == "Compare IRIS":
     st.subheader(tr('compare_iris_areas'))
     choices = {label: code for code, label in names.items()}
-    selections = st.multiselect(tr('iris_areas'), list(choices), default=list(choices)[:2], max_selections=8)
+    selections = compare_iris_picker("expert_compare_iris", choices)
     picked = [choices[label] for label in selections]
     map_codes = picked
     if picked:
