@@ -674,6 +674,16 @@ def check_semantic_resolution(store):
                               llm_first=True, agentic=True)
     assert not answer.facts and report["request_contract"]["clarification_category"] == "unsupported_filter"
 
+    question = "Compare coverage at 500 m and PMR share among known statuses in Lyon 3 and Lyon 6."
+    independent = clean_solve(question, REFERENCES, ())
+    plan = plan_for(independent.plan).model_dump()
+    uncertain = {"operation": "unsupported", "scope": plan["scope"], "mode": "all", "clarification": "measure"}
+    answer, report = evaluate(question, store, provider=fixture([plan, uncertain, plan], []),
+                              llm_first=True, agentic=True)
+    assert answer.facts and not compare(answer, independent)
+    assert report["hybrid_review"]["disagreement_detected"]
+    assert report["tool_execution"]["execution_kind"] == "deterministic_fallback"
+
 
 def check_adaptive_hybrid(store, stops, districts):
     question = "How many metro stop points are recorded in Lyon 6?"

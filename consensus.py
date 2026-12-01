@@ -481,12 +481,12 @@ def station_unit_unclear(text):
     return bool(re.search(r"\b\w*stations?\b", text) and not re.search(STOP_QUERY, text))
 
 
-def interpretation_clarification(plan, context, expected, text):
+def interpretation_clarification(plan, context, expected, text, *, corroborated=False):
     """Keep uncertainty that affects the request, even when plans agree."""
     issue = "unit" if context["unit_basis"] == "ambiguous" else context["clarification"]
     if issue == "none":
         return None
-    if (expected is not None and plan == normalized(expected)
+    if (expected is not None and (corroborated or plan == normalized(expected))
             and issue in {"scope", "unit", "measure", "mode"}
             and context["unit_basis"] != "physical_facilities"
             and not station_unit_unclear(text)):
@@ -882,9 +882,12 @@ def run_analysis(question, store, selected, previous, locale, *, cloud=False, lo
                 if review_rows[0]["status"] == "ok":
                     review_context = review_rows[0]["interpretation"]
                     review_plan = review_rows[0]["plan"]
-                    clarification = interpretation_clarification(review_plan, review_context, expected, text)
+                    corroborated = expected is not None and proposed == normalized(expected)
+                    clarification = interpretation_clarification(
+                        review_plan, review_context, expected, text, corroborated=corroborated)
                     physical_unit = physical_unit or review_context["unit_basis"] == "physical_facilities"
-                    if physical_unit or review_plan["filters"] or review_plan["operation"] == "unsupported":
+                    if (physical_unit or review_plan["filters"] or
+                            (review_plan["operation"] == "unsupported" and not corroborated)):
                         unsupported_request = not clarification
                     semantic_differences = semantic_review_conflicts(rows)
                     contested = (proposed != review_plan or semantic_differences or
