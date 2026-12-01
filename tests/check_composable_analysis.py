@@ -551,6 +551,25 @@ def check_llm_first(store, stops, districts):
 
 
 def check_mvp_contract(store, stops, districts):
+    question = "How many bus stations are in Lyon 2?"
+    plan = {"operation": "count", "scope": ["69382"], "mode": "bus", "dataset": "stops"}
+    for provider in (fixture([{**plan, "unit_basis": "stop_points"}], []), None):
+        result, report = evaluate(question, store, provider=provider, llm_first=True, agentic=True)
+        assert not result.facts and report["validated_parameters"] is None
+        assert report["request_contract"]["clarification_category"] == "metric_ambiguity"
+        assert "physical stations" in result.explanation and "bus stop points" in result.explanation
+        assert "Lyon district 2" in result.explanation
+        if provider:
+            assert report["gemini_plans"][0]["status"] == "ok"
+
+    question = "How many bus stop points are in Lyon 2?"
+    result, report = evaluate(question, store, provider=fixture([plan], []), llm_first=True, agentic=True)
+    expected = len(ids_in(stops, districts, "69382", "bus"))
+    assert [fact.value for fact in result.facts] == [expected]
+    assert report["validated_parameters"]["scope"] == ["69382"]
+    assert report["execution"]["numeric_authority"] == "independent_gis"
+    assert report["independent_verification"]["status"] == "verified"
+
     data = records("indicators")
     for alias in ("lyon 8", "lyon 8e", "lyon 8eme", "lyon 8th arrondissement", "8th arrondissement of lyon",
                   "lyon arrondissement 8", "69388"):
@@ -612,7 +631,8 @@ def check_mvp_contract(store, stops, districts):
     assert report["gemini_plans"][0]["repair_attempted"] and [f.value for f in result.facts] == [right]
     sent = []
     result, report = evaluate(question, store, provider=fixture([{}, {}], sent), llm_first=True, agentic=True)
-    assert len(sent) == 2 and not result.facts and report["request_contract"]["clarification"] == "measure"
+    assert len(sent) == 2 and [f.value for f in result.facts] == [right]
+    assert report["tool_execution"]["execution_kind"] == "deterministic_fallback"
 
     question = "Give me a tally of bus boarding records in Lyon 6."
     proposal = {"operation": "count", "scope": ["69386"], "mode": "bus", "measure_text": "boarding records",
@@ -625,6 +645,34 @@ def check_mvp_contract(store, stops, districts):
     assert not result.facts and report["request_contract"]["clarification_category"] == "metric_ambiguity"
     assert "physical stations" in result.explanation
     print("PASS canonical geography, postal distinction, compiled operand order, schema recovery and one repair")
+
+
+def check_semantic_resolution(store):
+    cases = (
+        ("en", "How many bus stop points are in Bron?", "unit"),
+        ("fr", "Combien de points d’arrêt de tramway dans Lyon 7 ?", "scope"),
+        ("en", "How many metro stop points are in 69382?", "scope"),
+        ("en", "How many bus stop points are in IRIS 690290103?", "scope"),
+        ("en", "What is the stop density in Lyon 8?", "measure"),
+        ("fr", "Quelle couverture à 500 m dans Lyon 3 ?", "measure"),
+        ("en", "Compare coverage at 500 m and PMR share among known statuses in Lyon 3 and Lyon 6.", "measure"),
+        ("en", "Compare the number of bus stop points in Lyon 7 and Lyon 9 and give the difference.", "mode"),
+        ("fr", QUESTIONS[0], "scope"),
+    )
+    for locale, question, issue in cases:
+        independent = clean_solve(question, REFERENCES, ())
+        assert independent.status == "ok", question
+        plan = plan_for(independent.plan).model_dump()
+        proposal = {**plan, "clarification": issue}
+        answer, report = evaluate(question, store, locale, provider=fixture([proposal] * 3, []),
+                                  llm_first=True, agentic=True)
+        assert answer.facts and not compare(answer, independent), question
+        assert report["independent_verification"]["status"] == "verified"
+        assert report["request_contract"]["clarification"] is None
+    proposal = {**plan, "clarification": "filter"}
+    answer, report = evaluate(question, store, locale, provider=fixture([proposal], []),
+                              llm_first=True, agentic=True)
+    assert not answer.facts and report["request_contract"]["clarification_category"] == "unsupported_filter"
 
 
 def check_adaptive_hybrid(store, stops, districts):
@@ -705,6 +753,7 @@ if __name__ == "__main__":
     check_table_rejection_diagnostics(store)
     check_llm_first(store, stops, districts)
     check_mvp_contract(store, stops, districts)
+    check_semantic_resolution(store)
     check_adaptive_hybrid(store, stops, districts)
     check_dashboard()
     print(f"Composable GIS suite completed in {monotonic()-started:.3f} seconds")

@@ -481,6 +481,20 @@ def station_unit_unclear(text):
     return bool(re.search(r"\b\w*stations?\b", text) and not re.search(STOP_QUERY, text))
 
 
+def interpretation_clarification(plan, context, expected, text):
+    """Keep uncertainty that affects the request, even when plans agree."""
+    issue = "unit" if context["unit_basis"] == "ambiguous" else context["clarification"]
+    if issue == "none":
+        return None
+    if (expected is not None and plan == normalized(expected)
+            and issue in {"scope", "unit", "measure", "mode"}
+            and context["unit_basis"] != "physical_facilities"
+            and not station_unit_unclear(text)):
+        # The complete source-derived contract already resolves these inputs.
+        return None
+    return issue
+
+
 def grounded_plan(question, proposal, context):
     """Compile a reviewed interpretation using source-resolved places, never guessed IDs."""
     text = normalize(question)
@@ -831,7 +845,7 @@ def run_analysis(question, store, selected, previous, locale, *, cloud=False, lo
                 usage = row.setdefault("usage", {})
                 for field, value in previous_row["usage"].items():
                     usage[field] = usage.get(field, 0) + value
-        if rows[0]["status"] != "ok":
+        if rows[0]["status"] != "ok" and expected is None:
             expected, interpretation = None, "ambiguous"
             clarification, typed_question = "measure", True
     if not adaptive:
@@ -842,11 +856,8 @@ def run_analysis(question, store, selected, previous, locale, *, cloud=False, lo
         proposed, context = main["plan"], main["interpretation"]
         physical_unit = context["unit_basis"] == "physical_facilities"
         clarification = clarification or (
-            "unit" if context["unit_basis"] == "ambiguous" or (
-                proposed["operation"] == "count" and not physical_unit and station_unit_unclear(text)) else
-            context["clarification"] if context["clarification"] != "none" else None)
-        if clarification == "scope" and geography(text, records("indicators"))[0] == "ok":
-            clarification = "measure"
+            "unit" if proposed["operation"] == "count" and not physical_unit and station_unit_unclear(text)
+            else interpretation_clarification(proposed, context, expected, text))
         unsupported_request = bool(physical_unit or proposed["filters"] or proposed["operation"] == "unsupported") and not clarification
         unfamiliar = expected is None and operation == "unrecognized"
         typed_question = typed_question or (expected is None and not unfamiliar)
@@ -870,11 +881,8 @@ def run_analysis(question, store, selected, previous, locale, *, cloud=False, lo
                 reason = reason or review_error
                 if review_rows[0]["status"] == "ok":
                     review_context = review_rows[0]["interpretation"]
-                    if review_context["unit_basis"] == "ambiguous":
-                        clarification = "unit"
-                    elif review_context["clarification"] != "none":
-                        clarification = review_context["clarification"]
                     review_plan = review_rows[0]["plan"]
+                    clarification = interpretation_clarification(review_plan, review_context, expected, text)
                     physical_unit = physical_unit or review_context["unit_basis"] == "physical_facilities"
                     if physical_unit or review_plan["filters"] or review_plan["operation"] == "unsupported":
                         unsupported_request = not clarification
@@ -913,6 +921,16 @@ def run_analysis(question, store, selected, previous, locale, *, cloud=False, lo
         # Provider-owned quotes are grounding inputs only. Do not retain them in reports.
         for row in rows:
             row.pop("interpretation", None)
+    # Keep the unit contract when the provider is unavailable. The legacy
+    # fallback treats unqualified "bus stations" as a stop-point count.
+    if expected is None and not typed_question and station_unit_unclear(text) and (
+            re.search(r"\b(?:how many|count|number of|combien|nombre de)\b", text)
+            and mentioned_transport_modes(text) == ("bus",)
+            and not unsupported_stop_constraint("stop points " + text)
+            and not unresolved_stop_modifier("stop points " + text)):
+        state, areas = geography(text, records("indicators"))
+        if state == "ok" and len(areas) == 1:
+            interpretation, clarification, typed_question = "ambiguous", "unit", True
     status, differences = compare_plans(rows)
     if adaptive:
         valid = [row["plan"] for row in rows if row["status"] == "ok"]
@@ -1073,6 +1091,15 @@ def run_analysis(question, store, selected, previous, locale, *, cloud=False, lo
                                 "Specify the geographic scope or the missing calculation parameters.")
             if clarification:
                 message = localized(locale, *CLARIFICATION_MESSAGES[clarification])
+                if clarification == "unit" and mentioned_transport_modes(text) == ("bus",):
+                    state, areas = geography(text, records("indicators"))
+                    if state == "ok" and len(areas) == 1:
+                        area = scope_label(areas[0], locale)
+                        message += localized(
+                            locale,
+                            f" Pour obtenir le décompte à {area}, précisez « points d’arrêt de bus ».",
+                            f' For the count in {area}, specify "bus stop points".',
+                        )
         elif interpretation == "unsupported":
             backend = localized(locale, "Question non prise en charge", "Unsupported request")
             message = localized(locale, "Ces opérations ou filtres ne sont pas pris en charge ensemble. Aucun résultat numérique n’est présenté.",
