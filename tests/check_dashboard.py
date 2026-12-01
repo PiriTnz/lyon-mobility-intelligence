@@ -138,14 +138,19 @@ def check_dashboard():
 
     clicked = outputs.iloc[17]
     original_component = CustomComponent.__call__
+    click_event = None
 
     def simulate_click(component, *args, **kwargs):
         original_component(component, *args, **kwargs)
-        return clicked.iris_code
+        return click_event
 
     with patch.object(CustomComponent, "__call__", simulate_click):
         open_page(app, "IRIS explorer")
+        component_id = app.get("component_instance")[0].proto.id
         app.selectbox[0].set_value(app.selectbox[0].options[1]).run()
+        assert app.get("component_instance")[0].proto.id == component_id
+        click_event = {"code": clicked.iris_code, "id": "test-click-1"}
+        app.run()
         assert not app.exception
         assert app.multiselect(key="gis_chat_areas_en").value[0].endswith(f"({clicked.iris_code})")
         assert [metric.value for metric in app.metric] == [

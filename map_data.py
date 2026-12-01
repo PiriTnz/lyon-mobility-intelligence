@@ -8,6 +8,22 @@ IRIS_FIELDS = ("iris_code", "iris_name", "commune", "coverage_300m_pct", "covera
 STOP_FIELDS = ("nom", "commune", "pmr_status_normalized", "desserte")
 
 
+def map_selection(key, chosen, event, valid_codes):
+    """Apply new clicks or picker changes, ignoring the component's last replayed click."""
+    state_key = f"{key}_selection"
+    previous_choice, previous_event, active = st.session_state.get(state_key, (None, None, chosen))
+    event_id = event.get("id") if isinstance(event, dict) else None
+    clicked = event.get("code") if isinstance(event, dict) else None
+    if chosen != previous_choice:
+        active = chosen
+    elif event_id is not None and event_id != previous_event and isinstance(clicked, str) and clicked in valid_codes:
+        active = clicked
+    if active not in valid_codes:
+        active = chosen
+    st.session_state[state_key] = (chosen, event_id, active)
+    return active
+
+
 def rounded_coordinates(value):
     if isinstance(value, (tuple, list)):
         return tuple(rounded_coordinates(item) for item in value)

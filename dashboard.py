@@ -6,7 +6,7 @@ import plotly.express as px
 import streamlit as st
 import streamlit.components.v1 as components
 
-from map_data import map_extent, map_layer
+from map_data import map_extent, map_layer, map_selection
 from simple_dashboard import assistant_panel, indicator_store, simple_view
 from source_panel import show_sources
 from graph_explorer import graph_explorer
@@ -165,7 +165,7 @@ LAYER_OPTIONS = {
 
 LAYER_NAMES = {'IRIS boundaries': 'layer_iris_boundaries', '300 m covered': 'layer_300_m_covered', '500 m covered': 'layer_500_m_covered', '300 m uncovered': 'layer_300_m_uncovered', '500 m uncovered': 'layer_500_m_uncovered', 'Bus routes': 'layer_bus_routes', 'Tram routes': 'layer_tram_routes', 'Metro and funicular routes': 'layer_metro_and_funicular_routes', 'TCL stops': 'layer_tcl_stops', 'Metro entrances and exits': 'layer_metro_entrances_and_exits', 'Stops outside primary IRIS': 'layer_stops_outside_primary_iris'}
 
-def draw_map(key, defaults, focus=(), highlight=(), selection=""):
+def draw_map(key, defaults, focus=(), highlight=()):
     with st.expander(tr('map_layers'), expanded=key == "network"):
         enabled = remember(st.multiselect, tr('visible_layers'), key+"_layers", list(defaults),
                            options=list(LAYER_NAMES),
@@ -185,7 +185,7 @@ def draw_map(key, defaults, focus=(), highlight=(), selection=""):
     bounds = map_extent((extents[code] for code in focus) if focus else extents.values())
     gis = components.declare_component("lyon_gis", path=str(ROOT/"map_component"))
     return gis(layers=layers, bounds=bounds, metric=f"coverage_{radius}m_pct",
-               highlight=list(highlight), language=language(), strings=map_strings(), key=key + "_" + "_".join(focus) + "_" + selection, default=None)
+               highlight=list(highlight), language=language(), strings=map_strings(), key=key + "_map", default=None)
 
 def iris_details(code):
     row = by_code.loc[code]
@@ -207,7 +207,8 @@ def iris_details(code):
 if page == "GIS map":
     st.subheader(tr('interactive_network_and_geographic_coverage'))
     st.write(tr('click_an_iris_to_open_its_indicators'))
-    selected = draw_map("network", ["IRIS boundaries","Tram routes","Metro and funicular routes"])
+    clicked = draw_map("network", ["IRIS boundaries","Tram routes","Metro and funicular routes"])
+    selected = map_selection("network_map", None, clicked, names)
     if selected in names:
         map_codes = [selected]
         iris_details(selected)
@@ -219,9 +220,9 @@ if page == "IRIS explorer":
     options = table if commune == all_communes else table[table.commune == commune]
     choices = {names[code]: code for code in options.iris_code}
     chosen = choices[st.selectbox(tr('find_an_iris'), list(choices))]
-    selected = draw_map("explorer", ["IRIS boundaries","500 m uncovered"],
-                        focus=(chosen,) if commune != all_communes else (), highlight=(chosen,), selection=chosen)
-    active = selected if selected in names else chosen
+    clicked = draw_map("explorer", ["IRIS boundaries","500 m uncovered"],
+                       focus=(chosen,) if commune != all_communes else (), highlight=(chosen,))
+    active = map_selection("explorer_map", chosen, clicked, names)
     map_codes = [active]
     iris_details(active)
     st.subheader(tr('lowest_geographic_coverage'))

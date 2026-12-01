@@ -25,6 +25,8 @@ const ctx = canvas.getContext("2d");
 const detail = document.querySelector("#detail");
 const legend = document.querySelector("#legend");
 let data, scale, cx, cy, width, height, drag, moved, picked, selection;
+const lifetime = Math.random().toString(36);
+let clickSequence = 0;
 function copy(key, fallback) {return data.strings?.[key] ?? fallback;}
 function describe(feature, isIris){
   const p=feature.properties;
@@ -69,7 +71,8 @@ function path(geometry){
 }
 function fill(feature, layer){
   if(layer.id !== "iris") return layer.color;
-  if(data.highlight.includes(feature.properties.iris_code)) return "#95cfbe";
+  const code=feature.properties.iris_code;
+  if(picked===code || ((!picked || data.highlight.length!==1) && data.highlight.includes(code))) return "#95cfbe";
   const value=feature.properties[data.metric];
   return Number.isFinite(value) ? colors()[Math.max(0,Math.min(4,Math.floor(value/20)))] : "#dbe5ed";
 }
@@ -141,7 +144,7 @@ canvas.addEventListener("pointerup",e=>{
         selection={feature, isIris:true};
         describe(feature, true);
         draw();
-        send("streamlit:setComponentValue",{value:p.iris_code,dataType:"json"});
+        send("streamlit:setComponentValue",{value:{code:p.iris_code,id:`${lifetime}:${++clickSequence}`},dataType:"json"});
       }else{
         selection={feature, isIris:false};
         describe(feature, false);
@@ -152,12 +155,18 @@ canvas.addEventListener("pointerup",e=>{
 });
 window.addEventListener("message",e=>{
   if(e.source!==parent || e.data.type!=="streamlit:render")return;
+  const previousHighlight=data?.highlight;
   data=e.data.args;
   document.documentElement.lang=data.language || "en";
   canvas.setAttribute("aria-label",copy("map_description","Interactive Lyon map"));
   document.querySelector("#reset").textContent=copy("reset","Fit IRIS");
   document.querySelector("#plus").setAttribute("aria-label",copy("zoom_in","Zoom in"));
   document.querySelector("#minus").setAttribute("aria-label",copy("zoom_out","Zoom out"));
+  if(data.highlight.length===1 && (previousHighlight?.length!==1 || previousHighlight[0]!==data.highlight[0])){
+    picked=data.highlight[0];
+    const feature=data.layers.find(layer=>layer.id==="iris")?.features.find(f=>f.properties.iris_code===picked);
+    selection=feature ? {feature,isIris:true} : null;
+  }
   if(selection){
     const props=selection.feature.properties;
     const current=selection.isIris ? data.layers.find(layer=>layer.id==="iris")?.features.find(f=>f.properties.iris_code===props.iris_code) : selection.feature;

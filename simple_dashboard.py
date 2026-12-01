@@ -17,7 +17,7 @@ from decision import Weights, diagnose, rank_uncertainty
 from gemini_agent import gemini_settings, prior_context
 from graph_explorer import graph_explorer, show_trace
 from consensus import redact_question, run_analysis
-from map_data import map_extent, map_layer
+from map_data import map_extent, map_layer, map_selection
 from translations import choose, language, map_strings, remember, tr
 
 ROOT = Path(__file__).parent
@@ -29,7 +29,7 @@ def facts(weights_json, version):
     return FactStore(Weights.model_validate_json(weights_json))
 
 
-def priority_map(rows, selected):
+def priority_map(rows, selected, *, key):
     path = RESULTS / "iris_indicators.geojson"
     features, extents = map_layer(path, path.stat().st_mtime_ns, "iris")
     bounds = map_extent(extents.values())
@@ -43,7 +43,7 @@ def priority_map(rows, selected):
     return map_ui(layers=[dict(id="iris", label=tr('iris_areas'), color="#b57b53",
                               opacity=.9, width=1, features=features)],
                   bounds=bounds, metric="priority_score", highlight=selected, language=language(), strings=map_strings(),
-                  key="fr_priority_map_" + "_".join(selected), default=None)
+                  key=key, default=None)
 
 
 def details(store, code):
@@ -247,8 +247,8 @@ def simple_view():
         st.subheader(tr('priority_map'))
         selected = labels[remember(st.selectbox, tr('select_an_iris_area'), "simple_iris", next(iter(labels)),
                                    options=list(labels))]
-        clicked = priority_map(rows, [selected])
-        active = clicked if clicked in store.frame.index else selected
+        clicked = priority_map(rows, [selected], key="priority_overview_map")
+        active = map_selection("priority_overview_map", selected, clicked, store.frame.index)
         map_codes = [active]
         details(store, active)
 
@@ -266,7 +266,7 @@ def simple_view():
                             use_container_width=True)
             st.plotly_chart(px.bar(renamed, x=tr('area'), y=[tr('accessible_2'), tr('inaccessible_2'), tr('unknown')],
                                    labels={"value": tr('number_of_stops')}, title=tr('accessibility_status')), use_container_width=True)
-            priority_map(rows, map_codes)
+            priority_map(rows, map_codes, key="priority_comparison_map")
             display = subset[[tr('area'), "stops", "stops_per_km2", "priority_score",
                               "priority_low", "priority_high", "pmr_completeness_pct"]]
             st.dataframe(display.set_axis([tr('area'), tr('stops'), tr('stops_km2_3'), "Score",
